@@ -55,7 +55,6 @@ class NfsDocumentsProvider : DocumentsProvider() {
 
     override fun queryDocument(documentId: String, projection: Array<String>?): Cursor = io {
         val doc = DocId.parse(documentId)
-        if (volume(doc)?.thumbnails == false) throw FileNotFoundException("Thumbnails are off for this folder")
         val entry = client(doc).stat(doc.path).copy(name = doc.name)
         MatrixCursor(projection ?: DOC_COLUMNS).also { it.addEntry(doc, entry, volume(doc)) }
     }

@@ -107,6 +107,13 @@ class NfsDocumentsProviderTest {
         }
     }
 
+    /** Issue #3: Files stats the root before listing it, so that must work with thumbnails off. */
+    @Test
+    fun rootOpensWithThumbnailsOff() = runBlocking {
+        context.mounts.save(volume.copy(thumbnails = false))
+        assertEquals(listOf("${volume.id}:/"), column(DocumentsContract.buildDocumentUri(AUTHORITY, "${volume.id}:/"), Document.COLUMN_DOCUMENT_ID))
+    }
+
     private fun column(uri: android.net.Uri, name: String) = resolver.query(uri, null, null, null, null)!!.use { c ->
         generateSequence { if (c.moveToNext()) c.getString(c.getColumnIndexOrThrow(name)) else null }.toList()
     }
