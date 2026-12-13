@@ -112,9 +112,8 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
     var readOnly by rememberSaveable { mutableStateOf(existing?.readOnly ?: false) }
     var thumbnails by rememberSaveable { mutableStateOf(existing?.thumbnails ?: true) }
     var options by rememberSaveable { mutableStateOf(existing?.options.orEmpty()) }
-    var advanced by rememberSaveable { mutableStateOf(port.isNotEmpty() || uid.isNotEmpty() || gid.isNotEmpty() || options.isNotEmpty()) }
-    var revealAdvanced by remember { mutableStateOf(false) }
-    val advancedView = remember { BringIntoViewRequester() }
+    var advanced by rememberSaveable { mutableStateOf(port.isNotEmpty() || uid.isNotEmpty() || gid.isNotEmpty()) }
+    var libnfs by rememberSaveable { mutableStateOf(options.isNotEmpty()) }
     var showErrors by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var exports by remember { mutableStateOf(emptyList<String>()) }
@@ -133,7 +132,7 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
 
     fun build(mounted: Boolean, path: String = export, label: String = name.ifBlank { host }): Volume? {
         showErrors = true
-        if (host.isBlank() || path.isBlank()) return null
+        if (host.isBlank() || path.isBlank() || parseOptions(options).any { (opt, v) -> opt.invalid(v) }) return null
         val base = existing ?: Volume(name = "", host = "", export = "")
         return base.copy(
             name = label.trim(),
@@ -145,7 +144,7 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
             gid = gid.toIntOrNull() ?: -1,
             readOnly = readOnly,
             thumbnails = thumbnails,
-            options = options.trim().removePrefix("?"),
+            options = options,
             mounted = mounted,
         )
     }
@@ -276,49 +275,26 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
         SwitchRow(stringResource(R.string.field_read_only), stringResource(R.string.read_only_body), readOnly) { readOnly = it }
         SwitchRow(stringResource(R.string.field_thumbnails), stringResource(R.string.thumbnails_body), thumbnails) { thumbnails = it }
 
-        // One column item for button and section: the parent's spacing would otherwise appear and
-        // vanish in a single frame around the animated section, a jump at the end of every close.
-        Column {
-        TextButton(onClick = { advanced = !advanced; revealAdvanced = advanced }) {
-            Text(stringResource(R.string.advanced))
-            Icon(if (advanced) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, null)
-        }
-        AnimatedVisibility(
-            advanced,
-            Modifier.bringIntoViewRequester(advancedView).onSizeChanged {
-                // The section opens below the fold: follow it as it grows, frame by frame, instead of
-                // scrolling once it's done. Overlapping requests retarget one smooth scroll.
-                if (revealAdvanced) scope.launch { advancedView.bringIntoView() }
-            },
-        ) {
-            if (revealAdvanced) LaunchedEffect(Unit) {
-                snapshotFlow { transition.currentState }.first { it == EnterExitState.Visible }
-                revealAdvanced = false
-            }
-            Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Disclosure(stringResource(R.string.advanced), advanced, { advanced = !advanced }) {
+            BigField(
+                stringResource(R.string.field_port), port, { extra = emptyList(); port = it.filter(Char::isDigit).take(5).takeIf { p -> (p.toIntOrNull() ?: 0) <= 65535 } ?: port },
+                placeholder = stringResource(R.string.field_port_hint), keyboardType = KeyboardType.Number,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 BigField(
-                    stringResource(R.string.field_port), port, { extra = emptyList(); port = it.filter(Char::isDigit).take(5).takeIf { p -> (p.toIntOrNull() ?: 0) <= 65535 } ?: port },
-                    placeholder = stringResource(R.string.field_port_hint), keyboardType = KeyboardType.Number,
+                    stringResource(R.string.field_uid), uid, { uid = it.filter(Char::isDigit).take(9) },
+                    placeholder = "—", keyboardType = KeyboardType.Number, valueSize = 34, valueColor = colors.primary,
+                    modifier = Modifier.weight(1f),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BigField(
-                        stringResource(R.string.field_uid), uid, { uid = it.filter(Char::isDigit).take(9) },
-                        placeholder = "—", keyboardType = KeyboardType.Number, valueSize = 34, valueColor = colors.primary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    BigField(
-                        stringResource(R.string.field_gid), gid, { gid = it.filter(Char::isDigit).take(9) },
-                        placeholder = "—", keyboardType = KeyboardType.Number, valueSize = 34, valueColor = colors.primary,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
                 BigField(
-                    stringResource(R.string.field_options), options, { options = it },
-                    placeholder = "timeo=150&dircache=0", keyboardType = KeyboardType.Uri, valueSize = 16,
+                    stringResource(R.string.field_gid), gid, { gid = it.filter(Char::isDigit).take(9) },
+                    placeholder = "—", keyboardType = KeyboardType.Number, valueSize = 34, valueColor = colors.primary,
+                    modifier = Modifier.weight(1f),
                 )
-                Text(stringResource(R.string.options_body), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
         }
+        Disclosure(stringResource(R.string.libnfs_section), libnfs, { libnfs = !libnfs }) {
+            LibnfsOptionsSection(options) { options = it }
         }
 
         test?.let { TestCard(it) }
@@ -388,6 +364,36 @@ private fun TestCard(result: TestResult) {
                 )
                 if (result is TestResult.Failed) ErrorText(result.message, content, size = 11)
             }
+        }
+    }
+}
+
+/** Toggle button and the section it opens below, scrolling to follow it as it grows. */
+@Composable
+private fun Disclosure(label: String, open: Boolean, onToggle: () -> Unit, content: @Composable () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var reveal by remember { mutableStateOf(false) }
+    val view = remember { BringIntoViewRequester() }
+    // One column item for button and section: the parent's spacing would otherwise appear and
+    // vanish in a single frame around the animated section, a jump at the end of every close.
+    Column {
+        TextButton(onClick = { reveal = !open; onToggle() }) {
+            Text(label)
+            Icon(if (open) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, null)
+        }
+        AnimatedVisibility(
+            open,
+            Modifier.bringIntoViewRequester(view).onSizeChanged {
+                // The section opens below the fold: follow it as it grows, frame by frame, instead of
+                // scrolling once it's done. Overlapping requests retarget one smooth scroll.
+                if (reveal) scope.launch { view.bringIntoView() }
+            },
+        ) {
+            if (reveal) LaunchedEffect(Unit) {
+                snapshotFlow { transition.currentState }.first { it == EnterExitState.Visible }
+                reveal = false
+            }
+            Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
         }
     }
 }

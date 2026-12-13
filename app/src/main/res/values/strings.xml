@@ -75,6 +75,18 @@
     <string name="error_insecure">Server refused this device · add \"insecure\" to the export and allow this device\'s address</string>
     <string name="field_thumbnails">Thumbnails</string>
     <string name="thumbnails_body">Previews of photos and videos in Files. Turn off on slow connections.</string>
-    <string name="field_options">libnfs options</string>
-    <string name="options_body">Arguments from the libnfs URL format, joined by &amp;: timeo (100 or more), retrans, autoreconnect, dircache, rsize, wsize, readdir-buffer, tcp-syncnt, nfsport, mountport, uid, gid, debug. Each one overrides only itself; clear the field to go back to the defaults: timeo=100, retrans=2, autoreconnect=3, dircache=1, ports and IDs from the fields above.</string>
+    <string name="libnfs_section">libnfs tuning</string>
+    <string name="libnfs_body">Passed straight to libnfs. An empty field keeps the default shown under it.</string>
+    <string name="reset_all">Reset all</string>
+    <string name="reset_one">Reset %1$s</string>
+    <string name="default_value">default %1$s</string>
+    <string name="default_system">system</string>
+    <string name="opt_timeo">How long to wait for the server, in tenths of a second. At least 100.</string>
+    <string name="opt_retrans">Retries before a call gives up.</string>
+    <string name="opt_autoreconnect">Reconnect attempts after the connection drops; -1 keeps trying forever.</string>
+    <string name="opt_dircache">Cache folder listings: 1 on, 0 off.</string>
+    <string name="opt_rsize">Largest read, in bytes; the server can lower it.</string>
+    <string name="opt_wsize">Largest write, in bytes; the server can lower it.</string>
+    <string name="opt_readdir_buffer">Bytes asked for in each folder listing request.</string>
+    <string name="opt_tcp_syncnt">Connection attempts before the server counts as unreachable.</string>
 </resources>

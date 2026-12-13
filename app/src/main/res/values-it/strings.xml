@@ -69,6 +69,18 @@
     <string name="error_insecure">Il server rifiuta questo dispositivo · aggiungi \"insecure\" all\'export e consenti l\'indirizzo di questo dispositivo</string>
     <string name="field_thumbnails">Miniature</string>
     <string name="thumbnails_body">Anteprime di foto e video in File. Disattivale sulle connessioni lente.</string>
-    <string name="field_options">Opzioni libnfs</string>
-    <string name="options_body">Argomenti del formato URL di libnfs, separati da &amp;: timeo (almeno 100), retrans, autoreconnect, dircache, rsize, wsize, readdir-buffer, tcp-syncnt, nfsport, mountport, uid, gid, debug. Ognuno cambia solo sé stesso; svuota il campo per tornare ai predefiniti: timeo=100, retrans=2, autoreconnect=3, dircache=1, porte e ID dai campi sopra.</string>
+    <string name="libnfs_section">Regolazioni libnfs</string>
+    <string name="libnfs_body">Passate direttamente a libnfs. Un campo vuoto mantiene il predefinito indicato sotto.</string>
+    <string name="reset_all">Ripristina tutto</string>
+    <string name="reset_one">Ripristina %1$s</string>
+    <string name="default_value">predefinito %1$s</string>
+    <string name="default_system">sistema</string>
+    <string name="opt_timeo">Quanto attendere il server, in decimi di secondo. Almeno 100.</string>
+    <string name="opt_retrans">Tentativi prima che una chiamata rinunci.</string>
+    <string name="opt_autoreconnect">Tentativi di riconnessione quando la connessione cade; -1 riprova all\'infinito.</string>
+    <string name="opt_dircache">Cache degli elenchi delle cartelle: 1 attiva, 0 spenta.</string>
+    <string name="opt_rsize">Lettura massima, in byte; il server può ridurla.</string>
+    <string name="opt_wsize">Scrittura massima, in byte; il server può ridurla.</string>
+    <string name="opt_readdir_buffer">Byte richiesti a ogni elenco di cartella.</string>
+    <string name="opt_tcp_syncnt">Tentativi di connessione prima di considerare il server irraggiungibile.</string>
 </resources>
