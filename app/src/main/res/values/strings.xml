@@ -76,5 +76,5 @@
     <string name="field_thumbnails">Thumbnails</string>
     <string name="thumbnails_body">Previews of photos and videos in Files. Turn off on slow connections.</string>
     <string name="field_options">libnfs options</string>
-    <string name="options_body">Arguments from the libnfs URL format, joined by &amp;: timeo, retrans, autoreconnect, dircache, rsize, wsize, readdir-buffer, tcp-syncnt, version, nfsport, mountport, uid, gid, if, debug. Each one overrides only itself; clear the field to go back to the defaults: timeo=100, retrans=0, autoreconnect=3, dircache=1, version and ports from the fields above.</string>
+    <string name="options_body">Arguments from the libnfs URL format, joined by &amp;: timeo (100 or more), retrans, autoreconnect, dircache, rsize, wsize, readdir-buffer, tcp-syncnt, nfsport, mountport, uid, gid, debug. Each one overrides only itself; clear the field to go back to the defaults: timeo=100, retrans=2, autoreconnect=3, dircache=1, ports and IDs from the fields above.</string>
 </resources>

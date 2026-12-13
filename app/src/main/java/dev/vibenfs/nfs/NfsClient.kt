@@ -52,7 +52,7 @@ class NfsClient private constructor(private var handle: Long) : Closeable {
         /**
          * @param port 0 = discover via portmapper, otherwise NFS and MOUNT on this port.
          * @param uid/gid AUTH_SYS identity, -1 keeps libnfs' default. Throws IOException on failure.
-         * @param options libnfs URL arguments ("timeo=50&dircache=0"), applied last so they win.
+         * @param options libnfs URL arguments ("timeo=150&dircache=0"), applied last so they win.
          */
         fun mount(host: String, export: String, version: NfsVersion, port: Int = 0, uid: Int = -1, gid: Int = -1, options: String = "", timeoutMs: Int = 10_000): NfsClient {
             fun attemptWire(wire: Int, path: String) = try {

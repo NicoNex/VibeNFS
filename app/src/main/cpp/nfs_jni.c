@@ -82,17 +82,19 @@ Java_dev_vibenfs_nfs_NfsClient_nMount(JNIEnv *env, jclass clazz, jstring jhost, 
     if (uid >= 0) nfs_set_uid(nfs, uid);
     if (gid >= 0) nfs_set_gid(nfs, gid);
     int rc = nfs_set_version(nfs, version);
-    // User's libnfs URL arguments ("timeo=50&dircache=0") go last, so they override the settings above.
+    // User's libnfs URL arguments ("timeo=150&dircache=0") go last, so they override the settings above.
     const char *options = (*env)->GetStringUTFChars(env, joptions, NULL);
+    if (!options) { // OutOfMemoryError already pending
+        nfs_destroy_context(nfs);
+        return 0;
+    }
     if (rc == 0 && *options) {
+        // No host: libnfs then reads everything after '?' as arguments, ':' and '/' included.
         char url[1024];
-        if (snprintf(url, sizeof url, "nfs://options/?%s", options) >= (int) sizeof url) {
-            rc = -E2BIG;
-        } else {
-            struct nfs_url *parsed = nfs_parse_url_incomplete(nfs, url); // applies each argument to nfs
-            if (parsed) nfs_destroy_url(parsed);
-            else rc = -EINVAL;
-        }
+        struct nfs_url *parsed = NULL; // parsing applies each argument to nfs
+        if (snprintf(url, sizeof url, "nfs://?%s", options) >= (int) sizeof url) rc = -E2BIG;
+        else if (!(parsed = nfs_parse_url_incomplete(nfs, url))) rc = -EINVAL;
+        if (parsed) nfs_destroy_url(parsed);
     }
     (*env)->ReleaseStringUTFChars(env, joptions, options);
     const char *host = (*env)->GetStringUTFChars(env, jhost, NULL);

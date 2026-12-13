@@ -314,7 +314,7 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
                 }
                 BigField(
                     stringResource(R.string.field_options), options, { options = it },
-                    placeholder = "timeo=50&dircache=0", keyboardType = KeyboardType.Uri, valueSize = 16,
+                    placeholder = "timeo=150&dircache=0", keyboardType = KeyboardType.Uri, valueSize = 16,
                 )
                 Text(stringResource(R.string.options_body), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
