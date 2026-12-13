@@ -102,7 +102,8 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
 
-    var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
+    // A name equal to the address is the default, not one the user typed: leave it blank so it follows the address.
+    var name by rememberSaveable { mutableStateOf(existing?.name?.takeUnless { it == existing.host }.orEmpty()) }
     var host by rememberSaveable { mutableStateOf(existing?.host.orEmpty()) }
     var export by rememberSaveable { mutableStateOf(existing?.export.orEmpty()) }
     var version by rememberSaveable { mutableStateOf(existing?.version ?: NfsVersion.AUTO) }
