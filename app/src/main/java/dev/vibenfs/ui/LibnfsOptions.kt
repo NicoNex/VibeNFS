@@ -5,12 +5,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material3.Icon
@@ -22,25 +19,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.vibenfs.R
-import dev.vibenfs.ui.theme.LocalMonoFamily
 
 /**
  * libnfs URL arguments the app exposes, with the value libnfs (or the app, for timeo and
  * autoreconnect) uses when the field is empty. Port, UID/GID and protocol have their own fields.
  */
-internal enum class LibnfsOption(val key: String, val default: String, @param:StringRes val body: Int, val min: Int = Int.MIN_VALUE) {
-    TIMEO("timeo", "100", R.string.opt_timeo, min = 100),
+internal enum class LibnfsOption(val key: String, val default: String, @param:StringRes val body: Int, val min: Int = Int.MIN_VALUE, val max: Int = Int.MAX_VALUE) {
+    TIMEO("timeo", "100", R.string.opt_timeo, min = 100, max = Int.MAX_VALUE / 100), // libnfs multiplies by 100 in an int
     RETRANS("retrans", "2", R.string.opt_retrans, min = 0),
     AUTORECONNECT("autoreconnect", "3", R.string.opt_autoreconnect),
     DIRCACHE("dircache", "1", R.string.opt_dircache, min = 0),
@@ -49,7 +41,8 @@ internal enum class LibnfsOption(val key: String, val default: String, @param:St
     READDIR_BUFFER("readdir-buffer", "8192", R.string.opt_readdir_buffer, min = 1),
     TCP_SYNCNT("tcp-syncnt", "", R.string.opt_tcp_syncnt, min = 1);
 
-    fun invalid(value: String) = value.isNotEmpty() && (value.toIntOrNull() ?: Int.MIN_VALUE) < min
+    /** libnfs reads values with atoi, so anything but a number in range would silently become something else. */
+    fun invalid(value: String) = value.isNotEmpty() && value.toIntOrNull()?.let { it !in min..max } ?: true
 }
 
 /** "timeo=150&dircache=0" -> {TIMEO=150, DIRCACHE=0}; keys the app doesn't expose are dropped. */
@@ -73,8 +66,7 @@ internal fun LibnfsOptionsSection(options: String, onChange: (String) -> Unit) {
         TextButton(onClick = { onChange("") }, enabled = values.isNotEmpty()) { Text(stringResource(R.string.reset_all)) }
     }
     LibnfsOption.entries.forEach { opt ->
-        val value = values[opt].orEmpty()
-        OptionRow(opt, value) { onChange((values + (opt to it)).toOptions()) }
+        OptionRow(opt, values[opt].orEmpty()) { onChange((values + (opt to it)).toOptions()) }
     }
 }
 
@@ -95,20 +87,12 @@ private fun OptionRow(opt: LibnfsOption, value: String, onValue: (String) -> Uni
             Text(stringResource(opt.body), style = MaterialTheme.typography.bodySmall, color = if (error) colors.onErrorContainer else colors.onSurfaceVariant)
             MonoLabel(stringResource(R.string.default_value, default), size = 10)
         }
-        val style = TextStyle(fontFamily = LocalMonoFamily.current, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = colors.primary, textAlign = TextAlign.End)
-        BasicTextField(
-            value = value,
+        MonoInput(
+            value,
             // Digits, plus a leading minus for autoreconnect's "-1 = forever".
-            onValueChange = { v -> onValue(v.filterIndexed { i, c -> c.isDigit() || (c == '-' && i == 0) }.take(10)) },
-            singleLine = true,
-            textStyle = style,
-            cursorBrush = SolidColor(colors.primary),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, autoCorrectEnabled = false),
-            modifier = Modifier.width(96.dp).semantics { contentDescription = opt.key },
-            decorationBox = { inner ->
-                if (value.isEmpty()) Text(default, style = style.copy(color = colors.outline), maxLines = 1, modifier = Modifier.fillMaxWidth())
-                inner()
-            },
+            { v -> onValue(v.filterIndexed { i, c -> c.isDigit() || (c == '-' && i == 0) }.take(10)) },
+            Modifier.width(96.dp).semantics { contentDescription = opt.key },
+            placeholder = default, keyboardType = KeyboardType.Number, size = 18, color = colors.primary, align = TextAlign.End,
         )
         IconButton(onClick = { onValue("") }, enabled = value.isNotEmpty()) {
             Icon(Icons.Rounded.Restore, stringResource(R.string.reset_one, opt.key))

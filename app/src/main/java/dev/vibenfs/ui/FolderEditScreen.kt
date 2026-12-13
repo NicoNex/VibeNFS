@@ -132,7 +132,12 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
 
     fun build(mounted: Boolean, path: String = export, label: String = name.ifBlank { host }): Volume? {
         showErrors = true
-        if (host.isBlank() || path.isBlank() || parseOptions(options).any { (opt, v) -> opt.invalid(v) }) return null
+        val parsed = parseOptions(options)
+        if (parsed.any { (opt, v) -> opt.invalid(v) }) {
+            libnfs = true // the red row is the explanation: never leave it folded away
+            return null
+        }
+        if (host.isBlank() || path.isBlank()) return null
         val base = existing ?: Volume(name = "", host = "", export = "")
         return base.copy(
             name = label.trim(),
@@ -144,7 +149,7 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
             gid = gid.toIntOrNull() ?: -1,
             readOnly = readOnly,
             thumbnails = thumbnails,
-            options = options,
+            options = parsed.toOptions(),
             mounted = mounted,
         )
     }

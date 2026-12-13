@@ -29,6 +29,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.vibenfs.R
@@ -102,21 +103,36 @@ fun BigField(
             .padding(horizontal = 18.dp, vertical = 10.dp),
     ) {
         MonoLabel(error ?: label, color = if (error != null) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant, size = 11)
-        val style = TextStyle(fontFamily = LocalMonoFamily.current, fontWeight = FontWeight.SemiBold, fontSize = valueSize.sp, color = valueColor)
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            textStyle = style,
-            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-            keyboardOptions = KeyboardOptions(keyboardType = keyboardType, autoCorrectEnabled = false),
-            modifier = Modifier.fillMaxWidth(),
-            decorationBox = { inner ->
-                if (value.isEmpty()) Text(placeholder, style = style.copy(color = MaterialTheme.colorScheme.outline))
-                inner()
-            },
-        )
+        MonoInput(value, onValueChange, Modifier.fillMaxWidth(), placeholder, keyboardType, valueSize, valueColor)
     }
+}
+
+/** The value half of [BigField]: single-line monospace input, placeholder in the outline color. */
+@Composable
+fun MonoInput(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = "",
+    keyboardType: KeyboardType = KeyboardType.Text,
+    size: Int = 22,
+    color: Color = MaterialTheme.colorScheme.onSurface,
+    align: TextAlign = TextAlign.Start,
+) {
+    val style = TextStyle(fontFamily = LocalMonoFamily.current, fontWeight = FontWeight.SemiBold, fontSize = size.sp, color = color, textAlign = align)
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = style,
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, autoCorrectEnabled = false),
+        modifier = modifier,
+        decorationBox = { inner ->
+            if (value.isEmpty()) Text(placeholder, style = style.copy(color = MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth())
+            inner()
+        },
+    )
 }
 
 @Composable

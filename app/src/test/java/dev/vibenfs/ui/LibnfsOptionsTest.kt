@@ -22,5 +22,7 @@ class LibnfsOptionsTest {
         assertFalse(LibnfsOption.TIMEO.invalid(""))
         assertFalse(LibnfsOption.AUTORECONNECT.invalid("-1"))
         assertTrue(LibnfsOption.RETRANS.invalid("-"))
+        assertTrue(LibnfsOption.AUTORECONNECT.invalid("-"))
+        assertTrue(LibnfsOption.TIMEO.invalid("99999999"))
     }
 }
