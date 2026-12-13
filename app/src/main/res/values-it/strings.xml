@@ -69,4 +69,6 @@
     <string name="error_insecure">Il server rifiuta questo dispositivo · aggiungi \"insecure\" all\'export e consenti l\'indirizzo di questo dispositivo</string>
     <string name="field_thumbnails">Miniature</string>
     <string name="thumbnails_body">Anteprime di foto e video in File. Disattivale sulle connessioni lente.</string>
+    <string name="field_options">Opzioni libnfs</string>
+    <string name="options_body">Argomenti del formato URL di libnfs, separati da &amp;: timeo, retrans, autoreconnect, dircache, rsize, wsize, readdir-buffer, tcp-syncnt, version, nfsport, mountport, uid, gid, if, debug. Ognuno cambia solo sé stesso; svuota il campo per tornare ai predefiniti: timeo=100, retrans=0, autoreconnect=3, dircache=1, versione e porte dai campi sopra.</string>
 </resources>

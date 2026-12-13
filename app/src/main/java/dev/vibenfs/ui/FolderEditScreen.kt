@@ -111,7 +111,8 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
     var gid by rememberSaveable { mutableStateOf(existing?.gid?.takeIf { it >= 0 }?.toString().orEmpty()) }
     var readOnly by rememberSaveable { mutableStateOf(existing?.readOnly ?: false) }
     var thumbnails by rememberSaveable { mutableStateOf(existing?.thumbnails ?: true) }
-    var advanced by rememberSaveable { mutableStateOf(port.isNotEmpty() || uid.isNotEmpty() || gid.isNotEmpty()) }
+    var options by rememberSaveable { mutableStateOf(existing?.options.orEmpty()) }
+    var advanced by rememberSaveable { mutableStateOf(port.isNotEmpty() || uid.isNotEmpty() || gid.isNotEmpty() || options.isNotEmpty()) }
     var revealAdvanced by remember { mutableStateOf(false) }
     val advancedView = remember { BringIntoViewRequester() }
     var showErrors by remember { mutableStateOf(false) }
@@ -144,6 +145,7 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
             gid = gid.toIntOrNull() ?: -1,
             readOnly = readOnly,
             thumbnails = thumbnails,
+            options = options.trim().removePrefix("?"),
             mounted = mounted,
         )
     }
@@ -310,6 +312,11 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
                         modifier = Modifier.weight(1f),
                     )
                 }
+                BigField(
+                    stringResource(R.string.field_options), options, { options = it },
+                    placeholder = "timeo=50&dircache=0", keyboardType = KeyboardType.Uri, valueSize = 16,
+                )
+                Text(stringResource(R.string.options_body), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
         }
         }
@@ -329,7 +336,7 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
                 test = TestResult.Running
                 scope.launch {
                     test = withContext(Dispatchers.IO) {
-                        runCatching { NfsClient.mount(v.host, v.export, v.version, v.port, v.uid, v.gid).use { runCatching { it.space().second }.getOrNull() } }
+                        runCatching { NfsClient.mount(v.host, v.export, v.version, v.port, v.uid, v.gid, v.options).use { runCatching { it.space().second }.getOrNull() } }
                             .fold({ TestResult.Ok(it) }, {
                                 Log.w("VibeNFS", "test ${v.host}:${v.export} (${v.version}) failed", it)
                                 TestResult.Failed(it.message ?: "")

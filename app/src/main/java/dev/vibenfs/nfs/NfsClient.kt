@@ -52,15 +52,16 @@ class NfsClient private constructor(private var handle: Long) : Closeable {
         /**
          * @param port 0 = discover via portmapper, otherwise NFS and MOUNT on this port.
          * @param uid/gid AUTH_SYS identity, -1 keeps libnfs' default. Throws IOException on failure.
+         * @param options libnfs URL arguments ("timeo=50&dircache=0"), applied last so they win.
          */
-        fun mount(host: String, export: String, version: NfsVersion, port: Int = 0, uid: Int = -1, gid: Int = -1, timeoutMs: Int = 10_000): NfsClient {
+        fun mount(host: String, export: String, version: NfsVersion, port: Int = 0, uid: Int = -1, gid: Int = -1, options: String = "", timeoutMs: Int = 10_000): NfsClient {
             fun attemptWire(wire: Int, path: String) = try {
-                NfsClient(nMount(host, path, wire, port, true, uid, gid, timeoutMs))
+                NfsClient(nMount(host, path, wire, port, true, uid, gid, timeoutMs, options))
             } catch (e: IOException) {
                 // Servers without MOUNT EXPORT (common for userspace ones) can't do nested-export
                 // traversal; mount them flat instead of failing.
                 if (e.message.orEmpty().contains("Procedure not available")) {
-                    NfsClient(nMount(host, path, wire, port, false, uid, gid, timeoutMs))
+                    NfsClient(nMount(host, path, wire, port, false, uid, gid, timeoutMs, options))
                 } else throw e
             }
 
@@ -112,7 +113,7 @@ class NfsClient private constructor(private var handle: Long) : Closeable {
         /** Exports advertised by the server's MOUNT service (NFSv3); empty if none or unreachable. */
         fun exports(host: String, port: Int = 0): List<String> = nExports(host, port).asList()
 
-        @JvmStatic private external fun nMount(host: String, export: String, version: Int, port: Int, traverse: Boolean, uid: Int, gid: Int, timeoutMs: Int): Long
+        @JvmStatic private external fun nMount(host: String, export: String, version: Int, port: Int, traverse: Boolean, uid: Int, gid: Int, timeoutMs: Int, options: String): Long
         @JvmStatic private external fun nUmount(ctx: Long)
         @JvmStatic private external fun nExports(host: String, port: Int): Array<String>
         @JvmStatic private external fun nList(ctx: Long, path: String): Array<NfsEntry>

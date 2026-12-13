@@ -142,7 +142,7 @@ class MountManager(private val context: Context) {
         setState(id, MountState.Connecting)
         try {
             val client = withContext(Dispatchers.IO) {
-                NfsClient.mount(volume.host, volume.export, volume.version, volume.port, volume.uid, volume.gid)
+                NfsClient.mount(volume.host, volume.export, volume.version, volume.port, volume.uid, volume.gid, volume.options)
             }
             clients[id] = client
             refreshSpace(id, client)

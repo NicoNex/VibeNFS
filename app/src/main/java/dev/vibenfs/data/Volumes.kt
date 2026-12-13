@@ -28,6 +28,8 @@ data class Volume(
     val readOnly: Boolean = false,
     /** Off for slow links or shares without media: Files then shows plain icons and reads nothing extra. */
     val thumbnails: Boolean = true,
+    /** libnfs URL arguments, e.g. "timeo=50&dircache=0"; empty keeps the defaults. */
+    val options: String = "",
     val mounted: Boolean = false,
 )
 

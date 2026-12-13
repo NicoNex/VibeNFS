@@ -63,7 +63,8 @@ static jobject newEntry(JNIEnv *env, const char *name, int dir, uint64_t size, u
 
 JNIEXPORT jlong JNICALL
 Java_dev_vibenfs_nfs_NfsClient_nMount(JNIEnv *env, jclass clazz, jstring jhost, jstring jexport,
-                                      jint version, jint port, jboolean traverse, jint uid, jint gid, jint timeoutMs) {
+                                      jint version, jint port, jboolean traverse, jint uid, jint gid, jint timeoutMs,
+                                      jstring joptions) {
     struct nfs_context *nfs = nfs_init_context();
     if (!nfs) {
         throwIo(env, NULL, -ENOMEM, "init");
@@ -81,6 +82,19 @@ Java_dev_vibenfs_nfs_NfsClient_nMount(JNIEnv *env, jclass clazz, jstring jhost, 
     if (uid >= 0) nfs_set_uid(nfs, uid);
     if (gid >= 0) nfs_set_gid(nfs, gid);
     int rc = nfs_set_version(nfs, version);
+    // User's libnfs URL arguments ("timeo=50&dircache=0") go last, so they override the settings above.
+    const char *options = (*env)->GetStringUTFChars(env, joptions, NULL);
+    if (rc == 0 && *options) {
+        char url[1024];
+        if (snprintf(url, sizeof url, "nfs://options/?%s", options) >= (int) sizeof url) {
+            rc = -E2BIG;
+        } else {
+            struct nfs_url *parsed = nfs_parse_url_incomplete(nfs, url); // applies each argument to nfs
+            if (parsed) nfs_destroy_url(parsed);
+            else rc = -EINVAL;
+        }
+    }
+    (*env)->ReleaseStringUTFChars(env, joptions, options);
     const char *host = (*env)->GetStringUTFChars(env, jhost, NULL);
     const char *export = (*env)->GetStringUTFChars(env, jexport, NULL);
     if (rc == 0) rc = nfs_mount(nfs, host, export);
