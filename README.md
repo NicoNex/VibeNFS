@@ -31,15 +31,16 @@ Your media server, home lab or Linux box already shares folders over NFS. Your A
 
 - **Shows up in the Files app.** Each mounted share appears as its own location in the system file manager, using Android's Storage Access Framework (`DocumentsProvider`). There's no extra file browser to learn.
 - **No root, no kernel module.** A native NFS client ([libnfs](https://github.com/sahlberg/libnfs)) runs inside the app.
-- **NFSv3 and NFSv4.** *Auto* tries v4 first, since it needs only port 2049 and gets through firewalls more easily, and falls back to v3. NFSv4 speaks 4.2 and drops to 4.0 for servers that don't have it, so it also works with servers that turned 4.0 off.
+- **NFSv3, NFSv4.0, 4.1 and 4.2.** *Auto* tries v4 first, since it needs only port 2049 and gets through firewalls more easily, and falls back to v3. Within v4 it offers 4.2, then 4.1, then 4.0, so it works with servers that turned any of them off. Or pin the exact version a server needs.
 - **Fast, seekable streaming.** Files open as seekable file descriptors served from the network, so you can skip through a 4K movie without downloading it first. Apps read a few KiB at a time and each network round trip costs the full latency, so VibeNFS reads 128 KiB blocks and, like the kernel's readahead, doubles a window of parallel fetches while you read sequentially, up to 2 MiB in flight. A thumbnail costs one block; a photo over a VPN takes a handful of round trips instead of hundreds.
 - **Thumbnails in Files.** Photos, videos and album art get previews, and you can turn them off per folder for slow links. VibeNFS uses the preview cameras embed in the photo header when there is one, so most phone photos never cross the network in full just to draw a tile. Otherwise it decodes straight at the requested size. Thumbnails are cached until the file changes.
-- **Survives network changes.** Switch from Wi-Fi to mobile data and back: mounted folders reconnect on the new network in the background, with no stuck connection and no reboot.
-- **Read and write.** Create, rename, move and delete files and folders from any app. The *Read only* switch protects shares you only want to browse.
+- **Survives network changes.** Switch from Wi-Fi to mobile data and back: mounted folders reconnect on the new network in the background, with no stuck connection and no reboot. If the server restarts and forgets the share, VibeNFS mounts it again on its own.
+- **Read and write, safely.** Create, rename, move and delete files and folders from any app. A file saved in full goes to a hidden temporary file first and replaces the original only when the app finishes, so a dropped connection never leaves half a document. Renames never replace another file, and deleting a folder removes the links inside it, never what they point to. The *Read only* switch protects shares you only want to browse.
 - **Quick Settings tile.** Tap to mount or unmount everything. Long-press for a per-folder panel, like the Wi-Fi and Bluetooth tiles.
 - **Home screen widget.** The same controls on your home screen. Each folder is a button that lights up while it's mounted and shows its free space, the server while it's off, or what went wrong. Its icon opens the app; the arrow opens the folder in Files.
 - **Finds shares for you.** Type the address of an NFSv3 server and VibeNFS lists its exported paths; tap one to fill in the field. NFSv4-only servers don't publish that list, so type the path yourself.
-- **Multiple servers and exports.** Add as many network folders as you want, each with its own protocol, port and UID/GID. Tick several exports of one server to add them all at once.
+- **Multiple servers and exports.** Add as many network folders as you want, each with its own protocol, port and UID/GID. Tick several exports of one server to add them all at once; long-press folders in the list to remove several together.
+- **Settings that explain themselves.** Every field in the editor says what it does, and a test result never outlives the settings it tried.
 - **NFSv4 pseudo-root aware.** Use the path the server lists (`/srv/nfs4/media`) even when NFSv4 serves it as `/media`: if NFSv4 can't find the full path, VibeNFS tries the shorter ones.
 - **Clear errors.** "Server unreachable" or "Access denied by the server" instead of raw RPC codes.
 - **Material 3 Expressive.** Big editorial type and expressive shapes and motion. All colors come from your wallpaper (Material You), in light and dark. The back gesture previews the screen underneath, as it does between apps.
@@ -146,7 +147,7 @@ That spot is only for disks Android mounts itself, which takes root for NFS. You
 Yes, any app that uses the system file picker (Storage Access Framework). Apps that only scan local storage directly won't see the share.
 
 **Which NFS versions are supported?**
-NFSv3, NFSv4.0 and NFSv4.2. Kerberos (`sec=krb5`) isn't supported yet.
+NFSv3, NFSv4.0, NFSv4.1 and NFSv4.2. Kerberos (`sec=krb5`) isn't supported yet.
 
 **Does it keep a connection open in the background?**
 No background service or persistent notification. Mounting connects right away. If the app is closed, the connection reopens on the next use; if the phone changes network, it reconnects on the new one.

@@ -60,9 +60,8 @@ internal fun Map<LibnfsOption, String>.toOptions(): String =
 @Composable
 internal fun LibnfsOptionsSection(options: String, onChange: (String) -> Unit) {
     val values = parseOptions(options)
-    val colors = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.libnfs_body), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f))
+        HelpText(stringResource(R.string.libnfs_body), Modifier.weight(1f))
         TextButton(onClick = { onChange("") }, enabled = values.isNotEmpty()) { Text(stringResource(R.string.reset_all)) }
     }
     LibnfsOption.entries.forEach { opt ->

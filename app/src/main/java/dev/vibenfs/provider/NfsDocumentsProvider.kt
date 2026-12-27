@@ -16,6 +16,7 @@ import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
 import android.system.ErrnoException
 import android.system.OsConstants
+import android.util.Log
 import android.webkit.MimeTypeMap
 import dev.vibenfs.R
 import dev.vibenfs.data.Volume
@@ -29,6 +30,9 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Exposes every mounted volume as a root in the system Files app. Document ids are `volumeId:/path`. */
 class NfsDocumentsProvider : DocumentsProvider() {
@@ -75,6 +79,7 @@ class NfsDocumentsProvider : DocumentsProvider() {
     }
 
     override fun openDocument(documentId: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor = io {
+        awaitSave(documentId)
         val doc = DocId.parse(documentId)
         val nfs = client(doc)
         val pfdMode = ParcelFileDescriptor.parseMode(mode)
@@ -83,17 +88,38 @@ class NfsDocumentsProvider : DocumentsProvider() {
             pfdMode and ParcelFileDescriptor.MODE_READ_WRITE == ParcelFileDescriptor.MODE_READ_WRITE -> OsConstants.O_RDWR
             pfdMode and ParcelFileDescriptor.MODE_WRITE_ONLY != 0 -> OsConstants.O_WRONLY
             else -> OsConstants.O_RDONLY
-        } or (if (pfdMode and ParcelFileDescriptor.MODE_TRUNCATE != 0) OsConstants.O_TRUNC else 0)
-        val size = if (flags and OsConstants.O_TRUNC != 0) 0L else nfs.stat(doc.path).size
-        val fh = nfs.open(doc.path, flags)
+        }
+        // A full rewrite goes to a hidden file that replaces the original only once the app closes it
+        // without an error: a dropped connection or a crash mid-save never leaves half a document.
+        // Links are rewritten in place: replacing one would cut it from its target or its other names.
+        val original = if (pfdMode and ParcelFileDescriptor.MODE_TRUNCATE != 0) nfs.stat(doc.path, follow = false) else null
+        val temp = if (original != null && original.isRegularFile && original.links == 1) {
+            doc.parent().child(".${doc.name}.vibenfs-${System.nanoTime()}")
+        } else null
+        val size = if (original != null) 0L else nfs.stat(doc.path).size
+        val fh = if (temp == null) nfs.open(doc.path, flags or if (original != null) OsConstants.O_TRUNC else 0)
+        else nfs.open(temp.path, flags or OsConstants.O_CREAT or OsConstants.O_EXCL, original!!.mode and "7777".toInt(8)) // the original's permissions
         // One thread per open file so parallel reads (e.g. video + thumbnailer) don't queue behind each other.
         val thread = HandlerThread("nfs-io").apply { start() }
+        val saved = temp?.let { CountDownLatch(1).also { saving[documentId] = it } }
+        fun finish(failed: Boolean) {
+            if (temp == null) return
+            // The connection may have been replaced meanwhile (network change, stale root): retry on the current one.
+            runCatching { if (failed) nfs.delete(temp.path, false) else nfs.rename(temp.path, doc.path) }
+                .recoverCatching { if (failed) throw it else client(doc).rename(temp.path, doc.path) }
+                .onFailure { Log.w("VibeNFS", "saving ${doc.path} via ${temp.name} failed", it) }
+            saving.remove(documentId, saved)
+            saved?.countDown()
+        }
+        val callback = ProxyCallback(BlockReader(nfs, fh, size), thread) { failed ->
+            finish(failed)
+            if (temp != null) notifyChildren(doc.parent())
+        }
         try {
-            context!!.getSystemService(StorageManager::class.java).openProxyFileDescriptor(
-                pfdMode, ProxyCallback(BlockReader(nfs, fh, size), thread), Handler(thread.looper),
-            )
+            context!!.getSystemService(StorageManager::class.java).openProxyFileDescriptor(pfdMode, callback, Handler(thread.looper))
         } catch (e: Exception) {
             runCatching { nfs.close(fh) }
+            finish(failed = true)
             thread.quitSafely()
             throw e
         }
@@ -122,7 +148,8 @@ class NfsDocumentsProvider : DocumentsProvider() {
         val doc = DocId.parse(documentId)
         requireWritable(doc)
         val nfs = client(doc)
-        deleteRecursive(nfs, doc.path, nfs.stat(doc.path).isDirectory)
+        // Not followed: deleting a link to a folder removes the link, never what it points to.
+        deleteRecursive(nfs, doc.path, nfs.stat(doc.path, follow = false).isDirectory)
         notifyChildren(doc.parent())
     }
 
@@ -132,7 +159,10 @@ class NfsDocumentsProvider : DocumentsProvider() {
         requireName(displayName)
         val renamed = doc.parent().child(displayName)
         val nfs = client(doc)
-        requireAbsent(nfs, renamed)
+        if (displayName == doc.name) return@io documentId
+        if (!displayName.equals(doc.name, ignoreCase = true)) requireAbsent(nfs, renamed)
+        // Only the case changes: on a case-insensitive server stat finds the file itself, so look for the exact name.
+        else if (nfs.list(doc.parent().path).any { it.name == displayName }) throw FileNotFoundException("$displayName already exists")
         nfs.rename(doc.path, renamed.path)
         notifyChildren(doc.parent())
         renamed.toString()
@@ -153,6 +183,7 @@ class NfsDocumentsProvider : DocumentsProvider() {
     }
 
     override fun openDocumentThumbnail(documentId: String, sizeHint: Point, signal: CancellationSignal?): AssetFileDescriptor = io {
+        awaitSave(documentId)
         val doc = DocId.parse(documentId)
         if (volume(doc)?.thumbnails == false) throw FileNotFoundException("Thumbnails are off for this folder")
         val entry = client(doc).stat(doc.path)
@@ -166,6 +197,12 @@ class NfsDocumentsProvider : DocumentsProvider() {
         } ?: throw FileNotFoundException("No thumbnail for ${doc.name}")
         AssetFileDescriptor(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY), 0, file.length())
     }
+
+    // Saves whose new content is still on its way into place: an app closes its file before
+    // onRelease runs, so a quick reopen would otherwise read the old content. Briefly, as a writer
+    // still open holds the latch too, and a reader then gets the old content rather than a hang.
+    private val saving = ConcurrentHashMap<String, CountDownLatch>()
+    private fun awaitSave(documentId: String) = saving[documentId]?.await(2, TimeUnit.SECONDS)
 
     private fun client(doc: DocId): NfsClient = mounts.client(doc.volume)
 
@@ -220,19 +257,25 @@ class NfsDocumentsProvider : DocumentsProvider() {
      * Callbacks run on the per-file [thread]; errors surface to the reader as EIO. A volume unmounted
      * mid-read closes [nfs], which then fails calls cleanly instead of touching freed native state.
      */
-    private class ProxyCallback(private val reader: BlockReader, private val thread: HandlerThread) : ProxyFileDescriptorCallback() {
+    private class ProxyCallback(
+        private val reader: BlockReader,
+        private val thread: HandlerThread,
+        private val onClosed: (failed: Boolean) -> Unit,
+    ) : ProxyFileDescriptorCallback() {
+        private var failed = false
         override fun onGetSize() = reader.size
         override fun onRead(offset: Long, size: Int, data: ByteArray) = errno { reader.read(offset, data, 0, size) }
         override fun onWrite(offset: Long, size: Int, data: ByteArray) = errno { reader.write(offset, data, size) }
         override fun onFsync() = Unit
         override fun onRelease() {
-            runCatching { reader.close() }
+            onClosed(runCatching { reader.close() }.isFailure || failed)
             thread.quitSafely()
         }
 
         private inline fun <T> errno(block: () -> T): T = try {
             block()
         } catch (e: Exception) {
+            failed = true
             throw ErrnoException(e.message, OsConstants.EIO)
         }
     }

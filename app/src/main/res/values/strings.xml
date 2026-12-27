@@ -89,4 +89,18 @@
     <string name="opt_wsize">Largest write, in bytes; the server can lower it.</string>
     <string name="opt_readdir_buffer">Bytes asked for in each folder listing request.</string>
     <string name="opt_tcp_syncnt">Connection attempts before the server counts as unreachable.</string>
+    <string name="help_host">The IP address or name of the computer that shares the folder over NFS.</string>
+    <string name="help_export">The folder on the server, as listed in its exports. NFSv4 servers may call it by a shorter path: either works.</string>
+    <string name="help_version">Auto tries NFSv4.2, then 4.1, 4.0 and v3. Pick one only when the server needs it: v4 needs just port 2049, v3 also the portmapper and MOUNT.</string>
+    <string name="help_port">Only for a server on a non-standard port. NFS and MOUNT must both answer on it.</string>
+    <string name="help_ids">The user and group the server sees you as. Use your own IDs on the server to open the files you own there.</string>
+    <plurals name="selected_count">
+        <item quantity="one">%d selected</item>
+        <item quantity="other">%d selected</item>
+    </plurals>
+    <plurals name="delete_selected_confirm">
+        <item quantity="one">Delete %d folder? Files on the server are not touched.</item>
+        <item quantity="other">Delete %d folders? Files on the server are not touched.</item>
+    </plurals>
+    <string name="select">Select</string>
 </resources>

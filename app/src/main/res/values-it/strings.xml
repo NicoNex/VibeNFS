@@ -83,4 +83,18 @@
     <string name="opt_wsize">Scrittura massima, in byte; il server può ridurla.</string>
     <string name="opt_readdir_buffer">Byte richiesti a ogni elenco di cartella.</string>
     <string name="opt_tcp_syncnt">Tentativi di connessione prima di considerare il server irraggiungibile.</string>
+    <string name="help_host">L\'indirizzo IP o il nome del computer che condivide la cartella via NFS.</string>
+    <string name="help_export">La cartella sul server, come appare nei suoi export. I server NFSv4 possono chiamarla con un percorso più corto: vanno bene entrambi.</string>
+    <string name="help_version">Auto prova NFSv4.2, poi 4.1, 4.0 e v3. Scegline uno solo se il server lo richiede: v4 usa solo la porta 2049, v3 anche portmapper e MOUNT.</string>
+    <string name="help_port">Solo per un server su una porta non standard. NFS e MOUNT devono rispondere entrambi lì.</string>
+    <string name="help_ids">L\'utente e il gruppo con cui ti vede il server. Usa i tuoi ID del server per aprire i file che lì sono tuoi.</string>
+    <plurals name="selected_count">
+        <item quantity="one">%d selezionata</item>
+        <item quantity="other">%d selezionate</item>
+    </plurals>
+    <plurals name="delete_selected_confirm">
+        <item quantity="one">Eliminare %d cartella? I file sul server non vengono toccati.</item>
+        <item quantity="other">Eliminare %d cartelle? I file sul server non vengono toccati.</item>
+    </plurals>
+    <string name="select">Seleziona</string>
 </resources>

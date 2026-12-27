@@ -84,6 +84,7 @@ import dev.vibenfs.mounts
 import dev.vibenfs.nfs.NfsClient
 import dev.vibenfs.nfs.NfsVersion
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -121,6 +122,12 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
     // When adding, more exports of the same server can be ticked: each becomes its own folder.
     var extra by rememberSaveable { mutableStateOf(listOf<String>()) }
     var test by remember { mutableStateOf<TestResult?>(null) }
+    var testJob by remember { mutableStateOf<Job?>(null) }
+    // A result belongs to the settings it tried: any change drops it, and a test still running.
+    LaunchedEffect(host, export, version, port, uid, gid, options) {
+        testJob?.cancel()
+        test = null
+    }
 
     // Ask the server what it shares once the user stops typing the address.
     LaunchedEffect(host, port) {
@@ -217,6 +224,7 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
             placeholder = stringResource(R.string.field_host_hint),
             keyboardType = KeyboardType.Uri,
             error = required.takeIf { showErrors && host.isBlank() },
+            help = stringResource(R.string.help_host),
         )
 
         BigField(
@@ -224,16 +232,13 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
             placeholder = "/volume1/media",
             keyboardType = KeyboardType.Uri,
             error = required.takeIf { showErrors && export.isBlank() },
+            help = stringResource(R.string.help_export),
         )
         if (exports.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row {
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(R.string.discovered_exports), style = MaterialTheme.typography.titleSmall)
-                    if (existing == null) Text(
-                        stringResource(R.string.pick_several_exports),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
+                    if (existing == null) HelpText(stringResource(R.string.pick_several_exports))
                 }
                 MonoLabel("${exports.size} · $host", size = 11)
             }
@@ -273,9 +278,10 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
                         },
                         colors = ToggleButtonDefaults.colors(containerColor = colors.surfaceContainerLowest),
                         modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
-                    ) { Text(v.label()) }
+                    ) { Text(v.label(), maxLines = 1, softWrap = false) }
                 }
             }
+            HelpText(stringResource(R.string.help_version))
         }
 
         SwitchRow(stringResource(R.string.field_read_only), stringResource(R.string.read_only_body), readOnly) { readOnly = it }
@@ -285,6 +291,7 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
             BigField(
                 stringResource(R.string.field_port), port, { extra = emptyList(); port = it.filter(Char::isDigit).take(5).takeIf { p -> (p.toIntOrNull() ?: 0) <= 65535 } ?: port },
                 placeholder = stringResource(R.string.field_port_hint), keyboardType = KeyboardType.Number,
+                help = stringResource(R.string.help_port),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 BigField(
@@ -298,6 +305,7 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
                     modifier = Modifier.weight(1f),
                 )
             }
+            HelpText(stringResource(R.string.help_ids), Modifier.padding(horizontal = 18.dp))
         }
         Disclosure(stringResource(R.string.libnfs_section), libnfs, { libnfs = !libnfs }) {
             LibnfsOptionsSection(options) { options = it }
@@ -316,7 +324,8 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
             TextButton(onClick = {
                 val v = build(false) ?: return@TextButton
                 test = TestResult.Running
-                scope.launch {
+                testJob?.cancel()
+                testJob = scope.launch {
                     test = withContext(Dispatchers.IO) {
                         runCatching { NfsClient.mount(v.host, v.export, v.version, v.port, v.uid, v.gid, v.options).use { runCatching { it.space().second }.getOrNull() } }
                             .fold({ TestResult.Ok(it) }, {
@@ -337,7 +346,7 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
         text = { Text(stringResource(R.string.delete_confirm, existing.name)) },
         confirmButton = {
             TextButton(onClick = {
-                mounts.deleteInBackground(existing.id)
+                mounts.deleteInBackground(listOf(existing.id))
                 onBack()
             }) { Text(stringResource(R.string.delete)) }
         },

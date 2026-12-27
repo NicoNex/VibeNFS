@@ -1,6 +1,10 @@
 package dev.vibenfs.nfs
 
+import android.system.OsConstants
 import android.util.Log
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNames
 import java.io.Closeable
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -9,9 +13,28 @@ import kotlin.concurrent.read
 import kotlin.concurrent.write
 
 /** File or directory as reported by the server. Built from JNI, keep the constructor in sync with nfs_jni.c. */
-data class NfsEntry(val name: String, val isDirectory: Boolean, val size: Long, val lastModified: Long)
+data class NfsEntry(
+    val name: String,
+    val size: Long,
+    val lastModified: Long,
+    /** st_mode: file type and permission bits. */
+    val mode: Int,
+    val links: Int,
+) {
+    val isDirectory: Boolean get() = OsConstants.S_ISDIR(mode)
+    val isRegularFile: Boolean get() = OsConstants.S_ISREG(mode)
+}
 
-enum class NfsVersion(val wire: Int) { AUTO(0), V3(3), V4(4) }
+/** The server no longer knows a handle: for a path call, the export's root changed under us. */
+class StaleHandleException(message: String) : IOException(message)
+
+/** [wire] is libnfs' dialect: NFS_V3, NFS_V4 (4.0), NFS_V4_1, NFS_V4_2. */
+@Serializable
+enum class NfsVersion(val wire: Int) {
+    // Before 4.1 and 4.2 could be picked, "V4" meant "the best NFSv4 the server has": AUTO still tries exactly that first.
+    @OptIn(ExperimentalSerializationApi::class) @JsonNames("V4") AUTO(0),
+    V3(3), V4_0(4), V4_1(41), V4_2(42),
+}
 
 /** One mounted export. Thread-safe: libnfs runs its own service thread per context. */
 class NfsClient private constructor(private var handle: Long) : Closeable {
@@ -23,17 +46,30 @@ class NfsClient private constructor(private var handle: Long) : Closeable {
         block(handle)
     }
 
-    fun list(path: String): List<NfsEntry> = call { nList(it, path).asList() }
-    fun stat(path: String): NfsEntry = call { nStat(it, path) }
+    /** Set when a path call meets a stale handle: the server's root changed (restart, new export), only a new mount helps. */
+    @Volatile var stale = false
+        private set
+
+    private inline fun <T> pathCall(block: (ctx: Long) -> T): T = try {
+        call(block)
+    } catch (e: StaleHandleException) {
+        stale = true
+        throw e
+    }
+
+    fun list(path: String): List<NfsEntry> = pathCall { nList(it, path).asList() }
+    /** [follow] false describes a symlink itself, so a link to a folder isn't a folder. */
+    fun stat(path: String, follow: Boolean = true): NfsEntry = pathCall { nStat(it, path, follow) }
     /** Total and available bytes of the export. */
-    fun space(): Pair<Long, Long> = call { nStatVfs(it) }.let { it[0] to it[1] }
-    fun open(path: String, flags: Int): Long = call { nOpen(it, path, flags) }
+    fun space(): Pair<Long, Long> = pathCall { nStatVfs(it) }.let { it[0] to it[1] }
+    /** [mode] sets the permissions of a file that O_CREAT makes. */
+    fun open(path: String, flags: Int, mode: Int = "644".toInt(8)): Long = pathCall { nOpen(it, path, flags, mode) }
     fun read(fh: Long, buf: ByteArray, size: Int, offset: Long): Int = call { nPread(it, fh, buf, size, offset) }
     fun write(fh: Long, buf: ByteArray, size: Int, offset: Long): Int = call { nPwrite(it, fh, buf, size, offset) }
     fun close(fh: Long) = call { nClose(it, fh) }
-    fun mkdir(path: String) = call { nMkdir(it, path) }
-    fun delete(path: String, isDirectory: Boolean) = call { nDelete(it, path, isDirectory) }
-    fun rename(from: String, to: String) = call { nRename(it, from, to) }
+    fun mkdir(path: String) = pathCall { nMkdir(it, path) }
+    fun delete(path: String, isDirectory: Boolean) = pathCall { nDelete(it, path, isDirectory) }
+    fun rename(from: String, to: String) = pathCall { nRename(it, from, to) }
 
     override fun close() = lock.write {
         if (handle != 0L) {
@@ -46,8 +82,6 @@ class NfsClient private constructor(private var handle: Long) : Closeable {
         init {
             System.loadLibrary("vibenfs")
         }
-
-        private const val NFS_V4_2 = 42 // libnfs' NFS_V4_2 dialect
 
         /**
          * @param port 0 = discover via portmapper, otherwise NFS and MOUNT on this port.
@@ -65,27 +99,31 @@ class NfsClient private constructor(private var handle: Long) : Closeable {
                 } else throw e
             }
 
-            fun attemptPath(v: NfsVersion, path: String): NfsClient {
-                if (v != NfsVersion.V4) return attemptWire(v.wire, path)
-                // NFSv4 tries 4.2 (sessions) first; servers without it answer MINOR_VERS_MISMATCH,
-                // so drop to 4.0, which older servers and some userspace ones only speak.
-                return try {
-                    attemptWire(NFS_V4_2, path)
-                } catch (e: IOException) {
-                    if ("MINOR_VERS_MISMATCH" !in e.message.orEmpty()) throw e
-                    attemptWire(v.wire, path).also { Log.i("VibeNFS", "NFSv4.2 refused, using NFSv4.0") }
+            // NFSv4 minor versions in the order to offer them: servers without one answer
+            // MINOR_VERS_MISMATCH, so drop to the next; older and some userspace servers only speak 4.0.
+            // A refused minor version is dropped for good: the answer doesn't depend on the path.
+            fun attemptPath(versions: MutableList<NfsVersion>, path: String): NfsClient {
+                while (versions.size > 1) {
+                    try {
+                        return attemptWire(versions.first().wire, path)
+                    } catch (e: IOException) {
+                        if ("MINOR_VERS_MISMATCH" !in e.message.orEmpty()) throw e
+                        Log.i("VibeNFS", "${versions.removeAt(0)} refused, trying an older NFSv4")
+                    }
                 }
+                return attemptWire(versions.single().wire, path)
             }
 
-            fun attempt(v: NfsVersion): NfsClient {
-                if (v != NfsVersion.V4) return attemptPath(v, export)
+            fun attempt(vararg order: NfsVersion): NfsClient {
+                val versions = order.toMutableList()
+                if (versions.first() == NfsVersion.V3) return attemptPath(versions, export)
                 // NFSv4 paths are relative to the server's pseudo-root: with Linux's fsid=0 export at
                 // /srv/nfs4, the v3 path /srv/nfs4/HDD is /HDD over v4. Strip leading components until
                 // the server finds it; any error other than "not found" ends the search.
                 var first: IOException? = null
                 for (path in v4Candidates(export)) {
                     try {
-                        return attemptPath(v, path).also {
+                        return attemptPath(versions, path).also {
                             if (path != export) Log.i("VibeNFS", "NFSv4 serves $export as $path")
                         }
                     } catch (e: IOException) {
@@ -99,7 +137,7 @@ class NfsClient private constructor(private var handle: Long) : Closeable {
             // AUTO prefers v4 (single port, firewall friendly) and falls back to v3,
             // except when the server is simply unreachable: then v3 would just time out again.
             return try {
-                attempt(NfsVersion.V4)
+                attempt(NfsVersion.V4_2, NfsVersion.V4_1, NfsVersion.V4_0)
             } catch (v4: IOException) {
                 if (v4.message.orEmpty().contains(Regex("timed out|unreachable", RegexOption.IGNORE_CASE))) throw v4
                 try {
@@ -117,9 +155,9 @@ class NfsClient private constructor(private var handle: Long) : Closeable {
         @JvmStatic private external fun nUmount(ctx: Long)
         @JvmStatic private external fun nExports(host: String, port: Int): Array<String>
         @JvmStatic private external fun nList(ctx: Long, path: String): Array<NfsEntry>
-        @JvmStatic private external fun nStat(ctx: Long, path: String): NfsEntry
+        @JvmStatic private external fun nStat(ctx: Long, path: String, follow: Boolean): NfsEntry
         @JvmStatic private external fun nStatVfs(ctx: Long): LongArray
-        @JvmStatic private external fun nOpen(ctx: Long, path: String, flags: Int): Long
+        @JvmStatic private external fun nOpen(ctx: Long, path: String, flags: Int, mode: Int): Long
         @JvmStatic private external fun nPread(ctx: Long, fh: Long, buf: ByteArray, size: Int, offset: Long): Int
         @JvmStatic private external fun nPwrite(ctx: Long, fh: Long, buf: ByteArray, size: Int, offset: Long): Int
         @JvmStatic private external fun nClose(ctx: Long, fh: Long)

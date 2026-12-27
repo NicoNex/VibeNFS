@@ -56,6 +56,9 @@ class MountManager(private val context: Context) {
     // Per-volume, so an unreachable server never blocks connects to the others. Cache hits and I/O take no lock.
     private val locks = ConcurrentHashMap<String, Mutex>()
     private fun lock(id: String) = locks.getOrPut(id) { Mutex() }
+    // Queues mounts and unmounts of one volume, so a quick off-on never runs both at once.
+    private val ops = ConcurrentHashMap<String, Mutex>()
+    private suspend fun <T> queued(id: String, block: suspend () -> T): T = ops.getOrPut(id) { Mutex() }.withLock { block() }
 
     /** Null until DataStore has loaded, so the UI never flashes the empty state. */
     val volumes: StateFlow<List<Volume>?> = store.data
@@ -93,32 +96,39 @@ class MountManager(private val context: Context) {
     /** Inserts or replaces [volume]; a mounted volume reconnects with the new settings. */
     suspend fun save(volume: Volume) {
         store.updateData { list -> list.filterNot { it.id == volume.id } + volume }
-        disconnect(volume.id)
-        if (volume.mounted) runCatching { connect(volume.id) }
+        queued(volume.id) {
+            disconnect(volume.id)
+            if (volume.mounted) runCatching { connect(volume.id) }
+        }
         notifyChanged()
     }
 
-    suspend fun delete(id: String) {
-        disconnect(id)
-        store.updateData { list -> list.filterNot { it.id == id } }
+    suspend fun delete(ids: Collection<String>) {
+        coroutineScope { ids.forEach { launch { queued(it) { disconnect(it) } } } }
+        store.updateData { list -> list.filterNot { it.id in ids } }
         notifyChanged()
     }
 
     suspend fun setMounted(id: String, mounted: Boolean) {
         store.updateData { list -> list.map { if (it.id == id) it.copy(mounted = mounted) else it } }
-        if (mounted) runCatching { connect(id) } else disconnect(id)
+        follow(id)
         notifyChanged()
     }
 
     /** One store write and one notification for the whole batch; connects run in parallel. */
     suspend fun setAllMounted(mounted: Boolean) {
         val all = store.updateData { list -> list.map { it.copy(mounted = mounted) } }
-        coroutineScope { all.forEach { launch { if (mounted) runCatching { connect(it.id) } else disconnect(it.id) } } }
+        coroutineScope { all.forEach { launch { follow(it.id) } } }
         notifyChanged()
     }
 
+    /** Brings the connection in line with the latest stored wish, which a later flip may have changed while queued. */
+    private suspend fun follow(id: String) = queued(id) {
+        if (store.data.first().any { it.id == id && it.mounted }) runCatching { connect(id) } else disconnect(id)
+    }
+
     fun saveInBackground(volume: Volume) = scope.launch { save(volume) }
-    fun deleteInBackground(id: String) = scope.launch { delete(id) }
+    fun deleteInBackground(ids: Collection<String>) = scope.launch { delete(ids) }
     fun mount(id: String, mounted: Boolean) = scope.launch { setMounted(id, mounted) }
     fun setAllInBackground(mounted: Boolean) = scope.launch { setAllMounted(mounted) }
     fun toggleAll() = scope.launch { setAllMounted(store.data.first().none { it.mounted }) }
@@ -131,12 +141,14 @@ class MountManager(private val context: Context) {
 
     /**
      * Connected client for a mounted volume, connecting on first use. Blocks; call off the main thread.
-     * ponytail: a dropped TCP session is healed by libnfs autoreconnect, not by evicting the client here.
+     * A dropped TCP session is healed by libnfs autoreconnect; a stale root handle only by a new mount.
      */
-    fun client(id: String): NfsClient = clients[id] ?: runBlocking { connect(id) }
+    fun client(id: String): NfsClient = clients[id]?.takeUnless { it.stale } ?: runBlocking { connect(id) }
 
     private suspend fun connect(id: String): NfsClient = lock(id).withLock {
-        clients[id]?.let { return it }
+        clients[id]?.let { if (!it.stale) return it }
+        // Closed off the lock: close() waits for calls still running on it.
+        clients.remove(id)?.let { old -> scope.launch { old.close() } }
         val volume = store.data.first().firstOrNull { it.id == id && it.mounted }
             ?: throw IOException("Volume $id is not mounted")
         setState(id, MountState.Connecting)

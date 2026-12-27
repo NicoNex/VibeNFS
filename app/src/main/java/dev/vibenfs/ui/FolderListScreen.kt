@@ -18,7 +18,10 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -45,6 +48,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledIconButton
@@ -77,6 +83,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.preferredFrameRate
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -99,12 +106,21 @@ fun FolderListScreen(onAdd: () -> Unit, onEdit: (String) -> Unit) {
     val volumes = mounts.volumes.collectAsStateWithLifecycle().value ?: return
     val states by mounts.states.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
+    // Long-press picks folders to remove together; ids gone from the store drop out on their own.
+    var picked by rememberSaveable { mutableStateOf(listOf<String>()) }
+    val selected = picked.filter { id -> volumes.any { it.id == id } }
+    var confirmDelete by remember { mutableStateOf(false) }
+    BackHandler(selected.isNotEmpty()) { picked = emptyList() }
+    fun toggle(id: String) { picked = if (id in selected) selected - id else selected + id }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        topBar = { LocalNetworkBanner() },
+        topBar = {
+            if (selected.isEmpty()) LocalNetworkBanner()
+            else SelectionBar(selected.size, onClose = { picked = emptyList() }, onDelete = { confirmDelete = true })
+        },
         floatingActionButton = {
-            if (volumes.isNotEmpty()) MediumExtendedFloatingActionButton(
+            if (volumes.isNotEmpty() && selected.isEmpty()) MediumExtendedFloatingActionButton(
                 text = { Text(stringResource(R.string.add_folder)) },
                 icon = { Icon(Icons.Rounded.Add, null) },
                 onClick = onAdd,
@@ -126,8 +142,44 @@ fun FolderListScreen(onAdd: () -> Unit, onEdit: (String) -> Unit) {
             item { Header(volumes, states) }
             items(volumes, key = { it.id }) { volume ->
                 val state = states[volume.id] ?: if (volume.mounted) MountState.Connecting else MountState.Off
-                FolderCard(volume, state, onClick = { onEdit(volume.id) }, onMount = { mounts.mount(volume.id, it) }, modifier = Modifier.animateItem())
+                FolderCard(
+                    volume, state,
+                    selected = volume.id in selected,
+                    onClick = { if (selected.isEmpty()) onEdit(volume.id) else toggle(volume.id) },
+                    onLongClick = { toggle(volume.id) },
+                    onMount = { mounts.mount(volume.id, it) },
+                    modifier = Modifier.animateItem(),
+                )
             }
+        }
+    }
+
+    if (confirmDelete) AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        text = { Text(pluralStringResource(R.plurals.delete_selected_confirm, selected.size, selected.size)) },
+        confirmButton = {
+            TextButton(onClick = {
+                mounts.deleteInBackground(selected)
+                picked = emptyList()
+                confirmDelete = false
+            }) { Text(stringResource(R.string.delete)) }
+        },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@Composable
+private fun SelectionBar(count: Int, onClose: () -> Unit, onDelete: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(color = colors.secondaryContainer, shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(16.dp)) {
+        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, stringResource(R.string.cancel)) }
+            Text(pluralStringResource(R.plurals.selected_count, count, count), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            FilledIconButton(
+                onClick = onDelete,
+                colors = IconButtonDefaults.filledIconButtonColors(colors.errorContainer, colors.onErrorContainer),
+                modifier = Modifier.size(48.dp),
+            ) { Icon(Icons.Rounded.Delete, stringResource(R.string.delete)) }
         }
     }
 }
@@ -151,7 +203,15 @@ private fun Header(volumes: List<Volume>, states: Map<String, MountState>) {
 }
 
 @Composable
-private fun FolderCard(volume: Volume, state: MountState, onClick: () -> Unit, onMount: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+private fun FolderCard(
+    volume: Volume,
+    state: MountState,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onMount: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = MaterialTheme.colorScheme
     val (container, content, shape) = when (state) {
         is MountState.Mounted -> Triple(colors.primary, colors.onPrimary, RoundedCornerShape(32.dp))
@@ -159,7 +219,18 @@ private fun FolderCard(volume: Volume, state: MountState, onClick: () -> Unit, o
         is MountState.Error -> Triple(colors.errorContainer, colors.onErrorContainer, RoundedCornerShape(32.dp, 8.dp, 32.dp, 32.dp))
         MountState.Off -> Triple(colors.surfaceContainerLowest, colors.onSurface, RoundedCornerShape(8.dp, 32.dp, 32.dp, 32.dp))
     }
-    Surface(onClick = onClick, color = container, contentColor = content, shape = shape, modifier = modifier.fillMaxWidth().animateContentSize()) {
+    val haptics = LocalHapticFeedback.current
+    Surface(
+        color = container,
+        contentColor = content,
+        shape = shape,
+        border = if (selected) BorderStroke(4.dp, colors.tertiary) else null,
+        modifier = modifier.fillMaxWidth().animateContentSize().clip(shape).combinedClickable(
+            onLongClickLabel = stringResource(R.string.select),
+            onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onLongClick() },
+            onClick = onClick,
+        ),
+    ) {
         Box {
             if (state is MountState.Mounted) SpinningShape(colors.primaryContainer.copy(alpha = 0.25f), Modifier.align(Alignment.TopEnd).offset(46.dp, (-48).dp))
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

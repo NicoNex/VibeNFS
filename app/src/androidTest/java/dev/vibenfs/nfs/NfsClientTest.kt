@@ -20,7 +20,8 @@ import org.junit.runner.RunWith
 class NfsClientTest {
     @Before
     fun grantLan() = InstrumentationRegistry.getInstrumentation().run {
-        uiAutomation.grantRuntimePermission(targetContext.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
+        // The permission exists from Android 17 (API 37); older emulators allow LAN sockets anyway.
+        if (android.os.Build.VERSION.SDK_INT >= 37) uiAutomation.grantRuntimePermission(targetContext.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
     }
 
     @Test

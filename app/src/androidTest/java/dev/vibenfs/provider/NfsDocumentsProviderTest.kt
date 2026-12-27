@@ -33,13 +33,13 @@ class NfsDocumentsProviderTest {
 
     @Before
     fun mount() = runBlocking {
-        InstrumentationRegistry.getInstrumentation().uiAutomation
+        if (android.os.Build.VERSION.SDK_INT >= 37) InstrumentationRegistry.getInstrumentation().uiAutomation
             .grantRuntimePermission(context.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
         context.mounts.save(volume)
     }
 
     @After
-    fun cleanup() = runBlocking { context.mounts.delete(volume.id) }
+    fun cleanup() = runBlocking { context.mounts.delete(listOf(volume.id)) }
 
     @Test
     fun browseCreateReadDelete() {
@@ -102,6 +102,25 @@ class NfsDocumentsProviderTest {
             resolver.openOutputStream(doc, "wt")!!.use { photo.compress(Bitmap.CompressFormat.JPEG, 90, it) }
             val thumb = DocumentsContract.getDocumentThumbnail(resolver, doc, Point(200, 200), null)!!
             assertTrue(thumb.width in 200..400 && thumb.height >= 150)
+        } finally {
+            DocumentsContract.deleteDocument(resolver, doc)
+        }
+    }
+
+    @Test
+    fun rewriteReplacesOnCloseAndCaseOnlyRenameWorks() {
+        val rootDoc = "${volume.id}:/"
+        val name = "save-${System.nanoTime()}.txt"
+        var doc = DocumentsContract.createDocument(resolver, DocumentsContract.buildDocumentUri(AUTHORITY, rootDoc), "text/plain", name)!!
+        try {
+            resolver.openOutputStream(doc, "wt")!!.use { it.write("first draft, long".toByteArray()) }
+            resolver.openOutputStream(doc, "wt")!!.use { it.write("second".toByteArray()) }
+            assertEquals("second", resolver.openInputStream(doc)!!.use { it.readBytes().decodeToString() })
+            val children = { column(DocumentsContract.buildChildDocumentsUri(AUTHORITY, rootDoc), Document.COLUMN_DISPLAY_NAME) }
+            assertTrue(children().none { ".vibenfs-" in it })
+
+            doc = DocumentsContract.renameDocument(resolver, doc, name.uppercase())!!
+            assertTrue(name.uppercase() in children() && name !in children())
         } finally {
             DocumentsContract.deleteDocument(resolver, doc)
         }

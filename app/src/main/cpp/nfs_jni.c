@@ -22,7 +22,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     if (!local) return JNI_ERR;
     entryClass = (*env)->NewGlobalRef(env, local);
     stringClass = (*env)->NewGlobalRef(env, (*env)->FindClass(env, "java/lang/String"));
-    entryCtor = (*env)->GetMethodID(env, entryClass, "<init>", "(Ljava/lang/String;ZJJ)V");
+    entryCtor = (*env)->GetMethodID(env, entryClass, "<init>", "(Ljava/lang/String;JJII)V");
     return entryCtor ? JNI_VERSION_1_6 : JNI_ERR;
 }
 
@@ -36,6 +36,7 @@ static void throwIo(JNIEnv *env, struct nfs_context *nfs, int err, const char *w
     snprintf(buf, sizeof buf, "%s: %s", what, msg && *msg ? msg : strerror(-err));
     const char *type = err == -ENOENT ? "java/io/FileNotFoundException"
                      : err == -EEXIST ? "java/nio/file/FileAlreadyExistsException"
+                     : err == -ESTALE ? "dev/vibenfs/nfs/StaleHandleException"
                      : "java/io/IOException";
     jclass cls = (*env)->FindClass(env, type);
     (*env)->ThrowNew(env, cls, buf);
@@ -54,9 +55,9 @@ static int checkBounds(JNIEnv *env, jbyteArray buf, jint size) {
     return 0;
 }
 
-static jobject newEntry(JNIEnv *env, const char *name, int dir, uint64_t size, uint64_t mtimeMs) {
+static jobject newEntry(JNIEnv *env, const char *name, uint32_t mode, uint64_t size, uint64_t mtimeMs, uint64_t links) {
     jstring jname = (*env)->NewStringUTF(env, name);
-    jobject entry = (*env)->NewObject(env, entryClass, entryCtor, jname, (jboolean) dir, (jlong) size, (jlong) mtimeMs);
+    jobject entry = (*env)->NewObject(env, entryClass, entryCtor, jname, (jlong) size, (jlong) mtimeMs, (jint) mode, (jint) links);
     (*env)->DeleteLocalRef(env, jname);
     return entry;
 }
@@ -159,8 +160,8 @@ Java_dev_vibenfs_nfs_NfsClient_nList(JNIEnv *env, jclass clazz, jlong ctx, jstri
     jobjectArray out = (*env)->NewObjectArray(env, n, entryClass, NULL);
     for (int i = 0; i < n; i++) {
         e = all[i];
-        jobject entry = newEntry(env, e->name, (e->mode & S_IFMT) == S_IFDIR, e->size,
-                                 e->mtime.tv_sec * 1000ULL + e->mtime.tv_usec / 1000);
+        jobject entry = newEntry(env, e->name, e->mode, e->size,
+                                 e->mtime.tv_sec * 1000ULL + e->mtime.tv_usec / 1000, e->nlink);
         (*env)->SetObjectArrayElement(env, out, i, entry);
         (*env)->DeleteLocalRef(env, entry);
     }
@@ -170,17 +171,17 @@ Java_dev_vibenfs_nfs_NfsClient_nList(JNIEnv *env, jclass clazz, jlong ctx, jstri
 }
 
 JNIEXPORT jobject JNICALL
-Java_dev_vibenfs_nfs_NfsClient_nStat(JNIEnv *env, jclass clazz, jlong ctx, jstring jpath) {
+Java_dev_vibenfs_nfs_NfsClient_nStat(JNIEnv *env, jclass clazz, jlong ctx, jstring jpath, jboolean follow) {
     struct nfs_stat_64 st;
     const char *path = (*env)->GetStringUTFChars(env, jpath, NULL);
-    int rc = nfs_stat64(CTX, path, &st);
+    int rc = follow ? nfs_stat64(CTX, path, &st) : nfs_lstat64(CTX, path, &st);
     jobject entry = NULL;
     if (rc < 0) {
         throwIo(env, CTX, rc, "stat");
     } else {
         const char *slash = strrchr(path, '/');
-        entry = newEntry(env, slash && slash[1] ? slash + 1 : path, (st.nfs_mode & S_IFMT) == S_IFDIR,
-                         st.nfs_size, st.nfs_mtime * 1000 + st.nfs_mtime_nsec / 1000000);
+        entry = newEntry(env, slash && slash[1] ? slash + 1 : path, st.nfs_mode,
+                         st.nfs_size, st.nfs_mtime * 1000 + st.nfs_mtime_nsec / 1000000, st.nfs_nlink);
     }
     (*env)->ReleaseStringUTFChars(env, jpath, path);
     return entry;
@@ -201,9 +202,9 @@ Java_dev_vibenfs_nfs_NfsClient_nStatVfs(JNIEnv *env, jclass clazz, jlong ctx) {
 }
 
 JNIEXPORT jlong JNICALL
-Java_dev_vibenfs_nfs_NfsClient_nOpen(JNIEnv *env, jclass clazz, jlong ctx, jstring jpath, jint flags) {
+Java_dev_vibenfs_nfs_NfsClient_nOpen(JNIEnv *env, jclass clazz, jlong ctx, jstring jpath, jint flags, jint mode) {
     struct nfsfh *fh = NULL;
-    WITH_PATH(jpath, "open", nfs_open2(CTX, path, flags, 0644, &fh))
+    WITH_PATH(jpath, "open", nfs_open2(CTX, path, flags, mode, &fh))
     return (jlong) (intptr_t) fh;
 }
 
@@ -262,3 +263,4 @@ Java_dev_vibenfs_nfs_NfsClient_nRename(JNIEnv *env, jclass clazz, jlong ctx, jst
     WITH_PATH(jfrom, "rename", nfs_rename(CTX, path, to))
     (*env)->ReleaseStringUTFChars(env, jto, to);
 }
+

@@ -95,17 +95,26 @@ fun BigField(
     valueSize: Int = 22,
     valueColor: Color = MaterialTheme.colorScheme.onSurface,
     error: String? = null,
+    /** What the setting does, in a line under the box. */
+    help: String? = null,
 ) {
-    Column(
-        modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(if (error != null) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerLowest)
-            .padding(horizontal = 18.dp, vertical = 10.dp),
-    ) {
-        MonoLabel(error ?: label, color = if (error != null) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant, size = 11)
-        MonoInput(value, onValueChange, Modifier.fillMaxWidth(), placeholder, keyboardType, valueSize, valueColor)
+    Column(modifier) {
+        Column(
+            Modifier
+                .clip(RoundedCornerShape(20.dp))
+                .background(if (error != null) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerLowest)
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+        ) {
+            MonoLabel(error ?: label, color = if (error != null) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant, size = 11)
+            MonoInput(value, onValueChange, Modifier.fillMaxWidth(), placeholder, keyboardType, valueSize, valueColor)
+        }
+        if (help != null) HelpText(help, Modifier.padding(start = 18.dp, end = 18.dp, top = 4.dp))
     }
 }
+
+@Composable
+fun HelpText(text: String, modifier: Modifier = Modifier) =
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
 
 /** The value half of [BigField]: single-line monospace input, placeholder in the outline color. */
 @Composable
@@ -183,5 +192,7 @@ fun friendlyErrorRes(raw: String): Int? {
 fun NfsVersion.label() = when (this) {
     NfsVersion.AUTO -> stringResource(R.string.version_auto)
     NfsVersion.V3 -> "v3"
-    NfsVersion.V4 -> "v4"
+    NfsVersion.V4_0 -> "v4.0"
+    NfsVersion.V4_1 -> "v4.1"
+    NfsVersion.V4_2 -> "v4.2"
 }
