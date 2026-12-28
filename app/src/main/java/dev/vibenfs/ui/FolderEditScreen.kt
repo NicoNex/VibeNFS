@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,7 +36,6 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -277,6 +276,7 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
                             else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
                         },
                         colors = ToggleButtonDefaults.colors(containerColor = colors.surfaceContainerLowest),
+                        contentPadding = PaddingValues(horizontal = 4.dp), // five labels must fit at large font scales
                         modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
                     ) { Text(v.label(), maxLines = 1, softWrap = false) }
                 }
@@ -341,17 +341,13 @@ fun FolderEditScreen(id: String?, onBack: () -> Unit) {
     }
     }
 
-    if (confirmDelete && existing != null) AlertDialog(
-        onDismissRequest = { confirmDelete = false },
-        text = { Text(stringResource(R.string.delete_confirm, existing.name)) },
-        confirmButton = {
-            TextButton(onClick = {
-                mounts.deleteInBackground(listOf(existing.id))
-                onBack()
-            }) { Text(stringResource(R.string.delete)) }
-        },
-        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) } },
-    )
+    if (confirmDelete && existing != null) DeleteDialog(
+        stringResource(R.string.delete_confirm, existing.name),
+        onDismiss = { confirmDelete = false },
+    ) {
+        mounts.deleteInBackground(listOf(existing.id))
+        onBack()
+    }
 }
 
 @Composable

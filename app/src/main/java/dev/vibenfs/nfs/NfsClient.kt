@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonNames
 import java.io.Closeable
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
 import kotlin.concurrent.write
@@ -20,6 +21,9 @@ data class NfsEntry(
     /** st_mode: file type and permission bits. */
     val mode: Int,
     val links: Int,
+    /** Numeric owner and group; both -1 when an NFSv4 server sends names libnfs cannot map. */
+    val uid: Int,
+    val gid: Int,
 ) {
     val isDirectory: Boolean get() = OsConstants.S_ISDIR(mode)
     val isRegularFile: Boolean get() = OsConstants.S_ISREG(mode)
@@ -63,13 +67,27 @@ class NfsClient private constructor(private var handle: Long) : Closeable {
     /** Total and available bytes of the export. */
     fun space(): Pair<Long, Long> = pathCall { nStatVfs(it) }.let { it[0] to it[1] }
     /** [mode] sets the permissions of a file that O_CREAT makes. */
-    fun open(path: String, flags: Int, mode: Int = "644".toInt(8)): Long = pathCall { nOpen(it, path, flags, mode) }
+    fun open(path: String, flags: Int, mode: Int = "644".toInt(8)): Long =
+        pathCall { ctx -> nOpen(ctx, path, flags, mode).also { openFiles.incrementAndGet() } }
     fun read(fh: Long, buf: ByteArray, size: Int, offset: Long): Int = call { nPread(it, fh, buf, size, offset) }
     fun write(fh: Long, buf: ByteArray, size: Int, offset: Long): Int = call { nPwrite(it, fh, buf, size, offset) }
-    fun close(fh: Long) = call { nClose(it, fh) }
+    fun close(fh: Long) = try {
+        call { nClose(it, fh) }
+    } finally {
+        if (openFiles.decrementAndGet() == 0 && retired) close()
+    }
     fun mkdir(path: String) = pathCall { nMkdir(it, path) }
     fun delete(path: String, isDirectory: Boolean) = pathCall { nDelete(it, path, isDirectory) }
     fun rename(from: String, to: String) = pathCall { nRename(it, from, to) }
+
+    private val openFiles = AtomicInteger()
+    @Volatile private var retired = false
+
+    /** Closes once the last open file does: a stale path must not cut off files that still read fine. */
+    fun retire() {
+        retired = true
+        if (openFiles.get() == 0) close()
+    }
 
     override fun close() = lock.write {
         if (handle != 0L) {

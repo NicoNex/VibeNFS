@@ -126,6 +126,36 @@ class NfsDocumentsProviderTest {
         }
     }
 
+    @Test
+    fun renameRightAfterSaveKeepsTheNewContent() {
+        val doc = DocumentsContract.createDocument(resolver, DocumentsContract.buildDocumentUri(AUTHORITY, "${volume.id}:/"), "text/plain", "quick-${System.nanoTime()}.txt")!!
+        val old = DocumentsContract.getDocumentId(doc).substringAfterLast('/')
+        resolver.openOutputStream(doc, "wt")!!.use { it.write("new".toByteArray()) }
+        val renamed = DocumentsContract.renameDocument(resolver, doc, "renamed-$old")!!
+        try {
+            assertEquals("new", resolver.openInputStream(renamed)!!.use { it.readBytes().decodeToString() })
+            assertTrue(old !in column(DocumentsContract.buildChildDocumentsUri(AUTHORITY, "${volume.id}:/"), Document.COLUMN_DISPLAY_NAME))
+        } finally {
+            DocumentsContract.deleteDocument(resolver, renamed)
+        }
+    }
+
+    @Test
+    fun readOnlyModesNeverChangeTheFile() = runBlocking {
+        val doc = DocumentsContract.createDocument(resolver, DocumentsContract.buildDocumentUri(AUTHORITY, "${volume.id}:/"), "text/plain", "ro-${System.nanoTime()}.txt")!!
+        try {
+            resolver.openOutputStream(doc, "wt")!!.use { it.write("keep".toByteArray()) }
+            resolver.openFileDescriptor(doc, "rt")!!.close()
+            context.mounts.save(volume.copy(readOnly = true))
+            for (mode in listOf("w", "rw", "rwt")) assertTrue(mode, runCatching { resolver.openFileDescriptor(doc, mode)!!.close() }.isFailure)
+            assertEquals("keep", resolver.openInputStream(doc)!!.use { it.readBytes().decodeToString() })
+        } finally {
+            context.mounts.save(volume)
+            DocumentsContract.deleteDocument(resolver, doc)
+        }
+        Unit
+    }
+
     /** Issue #3: Files stats the root before listing it, so that must work with thumbnails off. */
     @Test
     fun rootOpensWithThumbnailsOff() = runBlocking {

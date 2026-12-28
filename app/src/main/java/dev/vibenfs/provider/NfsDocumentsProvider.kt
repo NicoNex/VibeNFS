@@ -58,6 +58,7 @@ class NfsDocumentsProvider : DocumentsProvider() {
     }
 
     override fun queryDocument(documentId: String, projection: Array<String>?): Cursor = io {
+        awaitSave(documentId)
         val doc = DocId.parse(documentId)
         val entry = client(doc).stat(doc.path).copy(name = doc.name)
         MatrixCursor(projection ?: DOC_COLUMNS).also { it.addEntry(doc, entry, volume(doc)) }
@@ -83,36 +84,47 @@ class NfsDocumentsProvider : DocumentsProvider() {
         val doc = DocId.parse(documentId)
         val nfs = client(doc)
         val pfdMode = ParcelFileDescriptor.parseMode(mode)
-        if (pfdMode and ParcelFileDescriptor.MODE_READ_ONLY == 0) requireWritable(doc)
+        // MODE_READ_WRITE includes the MODE_READ_ONLY bit, so test the write bit.
+        val writes = pfdMode and ParcelFileDescriptor.MODE_WRITE_ONLY != 0
+        if (writes) requireWritable(doc)
         val flags = when {
             pfdMode and ParcelFileDescriptor.MODE_READ_WRITE == ParcelFileDescriptor.MODE_READ_WRITE -> OsConstants.O_RDWR
-            pfdMode and ParcelFileDescriptor.MODE_WRITE_ONLY != 0 -> OsConstants.O_WRONLY
+            writes -> OsConstants.O_WRONLY
             else -> OsConstants.O_RDONLY
         }
         // A full rewrite goes to a hidden file that replaces the original only once the app closes it
         // without an error: a dropped connection or a crash mid-save never leaves half a document.
         // Links are rewritten in place: replacing one would cut it from its target or its other names.
-        val original = if (pfdMode and ParcelFileDescriptor.MODE_TRUNCATE != 0) nfs.stat(doc.path, follow = false) else null
-        val temp = if (original != null && original.isRegularFile && original.links == 1) {
-            doc.parent().child(".${doc.name}.vibenfs-${System.nanoTime()}")
+        // "rt" only needs a read grant, so it must never truncate.
+        val original = if (writes && pfdMode and ParcelFileDescriptor.MODE_TRUNCATE != 0) nfs.stat(doc.path, follow = false) else null
+        val rewrite = if (original != null && original.isRegularFile && original.links == 1) {
+            val hidden = doc.parent().child(".${doc.name}.vibenfs-${System.nanoTime()}")
+            openTemp(nfs, hidden.path, original, flags)?.let { hidden to it }
         } else null
+        val temp = rewrite?.first
         val size = if (original != null) 0L else nfs.stat(doc.path).size
-        val fh = if (temp == null) nfs.open(doc.path, flags or if (original != null) OsConstants.O_TRUNC else 0)
-        else nfs.open(temp.path, flags or OsConstants.O_CREAT or OsConstants.O_EXCL, original!!.mode and "7777".toInt(8)) // the original's permissions
+        val fh = rewrite?.second ?: nfs.open(doc.path, flags or if (original != null) OsConstants.O_TRUNC else 0)
         // One thread per open file so parallel reads (e.g. video + thumbnailer) don't queue behind each other.
         val thread = HandlerThread("nfs-io").apply { start() }
         val saved = temp?.let { CountDownLatch(1).also { saving[documentId] = it } }
         fun finish(failed: Boolean) {
             if (temp == null) return
             // The connection may have been replaced meanwhile (network change, stale root): retry on the current one.
-            runCatching { if (failed) nfs.delete(temp.path, false) else nfs.rename(temp.path, doc.path) }
-                .recoverCatching { if (failed) throw it else client(doc).rename(temp.path, doc.path) }
+            fun settle(on: NfsClient) = if (failed) on.delete(temp.path, false) else on.rename(temp.path, doc.path)
+            runCatching { settle(nfs) }
+                .recoverCatching { settle(client(doc)) }
                 .onFailure { Log.w("VibeNFS", "saving ${doc.path} via ${temp.name} failed", it) }
             saving.remove(documentId, saved)
             saved?.countDown()
         }
-        val callback = ProxyCallback(BlockReader(nfs, fh, size), thread) { failed ->
-            finish(failed)
+        val reader = BlockReader(nfs, fh, size)
+        val callback = ProxyCallback(reader, thread) { failed, closed ->
+            // Every write went through but the connection was replaced before the close: keep the save if the
+            // server holds all of it. A close refused on a live connection (disk full) is a failed save.
+            fun arrived() = temp != null && runCatching {
+                client(doc).let { it !== nfs && it.stat(temp.path).size == reader.size }
+            }.getOrDefault(false)
+            finish(failed || !closed && !arrived())
             if (temp != null) notifyChildren(doc.parent())
         }
         try {
@@ -145,6 +157,7 @@ class NfsDocumentsProvider : DocumentsProvider() {
     }
 
     override fun deleteDocument(documentId: String) = io {
+        awaitSave(documentId) // a save landing afterwards would bring the file back
         val doc = DocId.parse(documentId)
         requireWritable(doc)
         val nfs = client(doc)
@@ -154,6 +167,7 @@ class NfsDocumentsProvider : DocumentsProvider() {
     }
 
     override fun renameDocument(documentId: String, displayName: String): String = io {
+        awaitSave(documentId) // a save landing afterwards would bring the old name back
         val doc = DocId.parse(documentId)
         requireWritable(doc)
         requireName(displayName)
@@ -169,6 +183,7 @@ class NfsDocumentsProvider : DocumentsProvider() {
     }
 
     override fun moveDocument(sourceId: String, sourceParentId: String, targetParentId: String): String = io {
+        awaitSave(sourceId)
         val doc = DocId.parse(sourceId)
         val target = DocId.parse(targetParentId)
         if (doc.volume != target.volume) throw UnsupportedOperationException("Cross-volume move")
@@ -196,6 +211,25 @@ class NfsDocumentsProvider : DocumentsProvider() {
             BlockReader(nfs, nfs.open(doc.path, OsConstants.O_RDONLY), entry.size)
         } ?: throw FileNotFoundException("No thumbnail for ${doc.name}")
         AssetFileDescriptor(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY), 0, file.length())
+    }
+
+    /**
+     * New file at [path] to stand in for [original], or null when it can't: the folder isn't writable, the
+     * name gets too long, or it would change the file's owner or group. The caller then rewrites in place.
+     */
+    private fun openTemp(nfs: NfsClient, path: String, original: NfsEntry, flags: Int): Long? {
+        val fh = try {
+            nfs.open(path, flags or OsConstants.O_CREAT or OsConstants.O_EXCL, original.mode and "7777".toInt(8)) // the original's permissions
+        } catch (e: IOException) {
+            // Anything else, like a full disk, must fail here: truncating the original would lose it.
+            if (!e.message.orEmpty().contains(Regex("ACCES|PERM|NAMETOOLONG|permi|name too long", RegexOption.IGNORE_CASE))) throw e
+            Log.i("VibeNFS", "no temporary file next to the original, rewriting in place", e)
+            return null
+        }
+        if (runCatching { nfs.stat(path, follow = false) }.getOrNull()?.let { it.uid == original.uid && it.gid == original.gid } == true) return fh
+        runCatching { nfs.close(fh) }
+        runCatching { nfs.delete(path, false) }
+        return null
     }
 
     // Saves whose new content is still on its way into place: an app closes its file before
@@ -260,7 +294,7 @@ class NfsDocumentsProvider : DocumentsProvider() {
     private class ProxyCallback(
         private val reader: BlockReader,
         private val thread: HandlerThread,
-        private val onClosed: (failed: Boolean) -> Unit,
+        private val onClosed: (failed: Boolean, closed: Boolean) -> Unit,
     ) : ProxyFileDescriptorCallback() {
         private var failed = false
         override fun onGetSize() = reader.size
@@ -268,7 +302,8 @@ class NfsDocumentsProvider : DocumentsProvider() {
         override fun onWrite(offset: Long, size: Int, data: ByteArray) = errno { reader.write(offset, data, size) }
         override fun onFsync() = Unit
         override fun onRelease() {
-            onClosed(runCatching { reader.close() }.isFailure || failed)
+            val closed = runCatching { reader.close() }.isSuccess
+            onClosed(failed, closed)
             thread.quitSafely()
         }
 

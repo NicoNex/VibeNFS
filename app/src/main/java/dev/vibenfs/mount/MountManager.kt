@@ -104,9 +104,10 @@ class MountManager(private val context: Context) {
     }
 
     suspend fun delete(ids: Collection<String>) {
-        coroutineScope { ids.forEach { launch { queued(it) { disconnect(it) } } } }
+        // Out of the store first: a slow disconnect must not hold up the others, nor let Files reconnect a deleted folder.
         store.updateData { list -> list.filterNot { it.id in ids } }
         notifyChanged()
+        coroutineScope { ids.forEach { launch { queued(it) { disconnect(it) } } } }
     }
 
     suspend fun setMounted(id: String, mounted: Boolean) {
@@ -147,8 +148,8 @@ class MountManager(private val context: Context) {
 
     private suspend fun connect(id: String): NfsClient = lock(id).withLock {
         clients[id]?.let { if (!it.stale) return it }
-        // Closed off the lock: close() waits for calls still running on it.
-        clients.remove(id)?.let { old -> scope.launch { old.close() } }
+        // Off the lock: closing waits for calls still running on it.
+        clients.remove(id)?.let { old -> scope.launch { old.retire() } }
         val volume = store.data.first().firstOrNull { it.id == id && it.mounted }
             ?: throw IOException("Volume $id is not mounted")
         setState(id, MountState.Connecting)

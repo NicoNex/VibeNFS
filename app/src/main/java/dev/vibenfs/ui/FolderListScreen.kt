@@ -49,7 +49,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -86,6 +85,7 @@ import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -110,13 +110,15 @@ fun FolderListScreen(onAdd: () -> Unit, onEdit: (String) -> Unit) {
     var picked by rememberSaveable { mutableStateOf(listOf<String>()) }
     val selected = picked.filter { id -> volumes.any { it.id == id } }
     var confirmDelete by remember { mutableStateOf(false) }
+    // Kept here: the selection bar takes the banner out of the composition, which must not make it ask again.
+    var askedLan by rememberSaveable { mutableStateOf(false) }
     BackHandler(selected.isNotEmpty()) { picked = emptyList() }
     fun toggle(id: String) { picked = if (id in selected) selected - id else selected + id }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         topBar = {
-            if (selected.isEmpty()) LocalNetworkBanner()
+            if (selected.isEmpty()) LocalNetworkBanner(askedLan) { askedLan = true }
             else SelectionBar(selected.size, onClose = { picked = emptyList() }, onDelete = { confirmDelete = true })
         },
         floatingActionButton = {
@@ -154,18 +156,14 @@ fun FolderListScreen(onAdd: () -> Unit, onEdit: (String) -> Unit) {
         }
     }
 
-    if (confirmDelete) AlertDialog(
-        onDismissRequest = { confirmDelete = false },
-        text = { Text(pluralStringResource(R.plurals.delete_selected_confirm, selected.size, selected.size)) },
-        confirmButton = {
-            TextButton(onClick = {
-                mounts.deleteInBackground(selected)
-                picked = emptyList()
-                confirmDelete = false
-            }) { Text(stringResource(R.string.delete)) }
-        },
-        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) } },
-    )
+    if (confirmDelete) DeleteDialog(
+        pluralStringResource(R.plurals.delete_selected_confirm, selected.size, selected.size),
+        onDismiss = { confirmDelete = false },
+    ) {
+        mounts.deleteInBackground(selected)
+        picked = emptyList()
+        confirmDelete = false
+    }
 }
 
 @Composable
@@ -225,7 +223,7 @@ private fun FolderCard(
         contentColor = content,
         shape = shape,
         border = if (selected) BorderStroke(4.dp, colors.tertiary) else null,
-        modifier = modifier.fillMaxWidth().animateContentSize().clip(shape).combinedClickable(
+        modifier = modifier.fillMaxWidth().animateContentSize().clip(shape).semantics { this.selected = selected }.combinedClickable(
             onLongClickLabel = stringResource(R.string.select),
             onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onLongClick() },
             onClick = onClick,
@@ -401,11 +399,10 @@ private fun EmptyState(onAdd: () -> Unit, padding: PaddingValues) {
 
 /** Android 17+ blocks LAN sockets without this runtime permission; ask once, then explain. */
 @Composable
-private fun LocalNetworkBanner() {
+private fun LocalNetworkBanner(asked: Boolean, onAsked: () -> Unit) {
     val context = LocalContext.current
     var granted by remember { mutableStateOf(true) }
-    var asked by rememberSaveable { mutableStateOf(false) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it; asked = true }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it; onAsked() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         // The permission only exists from Android 17 (API 37); older releases allow LAN sockets.
         granted = Build.VERSION.SDK_INT < 37 ||

@@ -50,4 +50,19 @@ class NfsClientTest {
         }
         assertTrue(nfs.list("/").none { it.name == dir.removePrefix("/") })
     }
+
+    @Test
+    fun retiredClientServesOpenFilesUntilTheyClose() {
+        val nfs = NfsClient.mount("10.0.2.2", "/", NfsVersion.V3, port = 20490)
+        val path = "/retired-${System.nanoTime()}"
+        val fh = nfs.open(path, O_RDWR or O_CREAT)
+        nfs.write(fh, byteArrayOf(42), 1, 0)
+        nfs.retire()
+        val back = ByteArray(1)
+        assertEquals(1, nfs.read(fh, back, 1, 0))
+        assertEquals(42, back[0].toInt())
+        nfs.close(fh)
+        assertTrue(runCatching { nfs.list("/") }.isFailure)
+        NfsClient.mount("10.0.2.2", "/", NfsVersion.V3, port = 20490).use { it.delete(path, isDirectory = false) }
+    }
 }

@@ -22,7 +22,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     if (!local) return JNI_ERR;
     entryClass = (*env)->NewGlobalRef(env, local);
     stringClass = (*env)->NewGlobalRef(env, (*env)->FindClass(env, "java/lang/String"));
-    entryCtor = (*env)->GetMethodID(env, entryClass, "<init>", "(Ljava/lang/String;JJII)V");
+    entryCtor = (*env)->GetMethodID(env, entryClass, "<init>", "(Ljava/lang/String;JJIIII)V");
     return entryCtor ? JNI_VERSION_1_6 : JNI_ERR;
 }
 
@@ -55,9 +55,11 @@ static int checkBounds(JNIEnv *env, jbyteArray buf, jint size) {
     return 0;
 }
 
-static jobject newEntry(JNIEnv *env, const char *name, uint32_t mode, uint64_t size, uint64_t mtimeMs, uint64_t links) {
+static jobject newEntry(JNIEnv *env, const char *name, uint32_t mode, uint64_t size, uint64_t mtimeMs, uint64_t links,
+                        uint64_t uid, uint64_t gid) {
     jstring jname = (*env)->NewStringUTF(env, name);
-    jobject entry = (*env)->NewObject(env, entryClass, entryCtor, jname, (jlong) size, (jlong) mtimeMs, (jint) mode, (jint) links);
+    jobject entry = (*env)->NewObject(env, entryClass, entryCtor, jname, (jlong) size, (jlong) mtimeMs, (jint) mode, (jint) links,
+                                      (jint) uid, (jint) gid);
     (*env)->DeleteLocalRef(env, jname);
     return entry;
 }
@@ -161,7 +163,7 @@ Java_dev_vibenfs_nfs_NfsClient_nList(JNIEnv *env, jclass clazz, jlong ctx, jstri
     for (int i = 0; i < n; i++) {
         e = all[i];
         jobject entry = newEntry(env, e->name, e->mode, e->size,
-                                 e->mtime.tv_sec * 1000ULL + e->mtime.tv_usec / 1000, e->nlink);
+                                 e->mtime.tv_sec * 1000ULL + e->mtime.tv_usec / 1000, e->nlink, e->uid, e->gid);
         (*env)->SetObjectArrayElement(env, out, i, entry);
         (*env)->DeleteLocalRef(env, entry);
     }
@@ -181,7 +183,7 @@ Java_dev_vibenfs_nfs_NfsClient_nStat(JNIEnv *env, jclass clazz, jlong ctx, jstri
     } else {
         const char *slash = strrchr(path, '/');
         entry = newEntry(env, slash && slash[1] ? slash + 1 : path, st.nfs_mode,
-                         st.nfs_size, st.nfs_mtime * 1000 + st.nfs_mtime_nsec / 1000000, st.nfs_nlink);
+                         st.nfs_size, st.nfs_mtime * 1000 + st.nfs_mtime_nsec / 1000000, st.nfs_nlink, st.nfs_uid, st.nfs_gid);
     }
     (*env)->ReleaseStringUTFChars(env, jpath, path);
     return entry;
@@ -263,4 +265,3 @@ Java_dev_vibenfs_nfs_NfsClient_nRename(JNIEnv *env, jclass clazz, jlong ctx, jst
     WITH_PATH(jfrom, "rename", nfs_rename(CTX, path, to))
     (*env)->ReleaseStringUTFChars(env, jto, to);
 }
-
