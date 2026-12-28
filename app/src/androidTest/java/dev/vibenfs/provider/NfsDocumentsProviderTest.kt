@@ -141,6 +141,25 @@ class NfsDocumentsProviderTest {
     }
 
     @Test
+    fun folderAndOpenFileOutliveTheirConnection() {
+        val rootDoc = "${volume.id}:/"
+        val doc = DocumentsContract.createDocument(resolver, DocumentsContract.buildDocumentUri(AUTHORITY, rootDoc), "application/octet-stream", "lost-${System.nanoTime()}.bin")!!
+        val bytes = Random(3).nextBytes(12 * BlockReader.BLOCK + 99)
+        resolver.openOutputStream(doc, "wt")!!.use { it.write(bytes) }
+        try {
+            resolver.openInputStream(doc)!!.use { input ->
+                val head = ByteArray(1000).also { java.io.DataInputStream(input).readFully(it) }
+                context.mounts.client(volume.id).close()
+                assertArrayEquals(bytes, head + input.readBytes())
+            }
+            context.mounts.client(volume.id).close()
+            assertTrue(DocumentsContract.getDocumentId(doc) in column(DocumentsContract.buildChildDocumentsUri(AUTHORITY, rootDoc), Document.COLUMN_DOCUMENT_ID))
+        } finally {
+            DocumentsContract.deleteDocument(resolver, doc)
+        }
+    }
+
+    @Test
     fun readOnlyModesNeverChangeTheFile() = runBlocking {
         val doc = DocumentsContract.createDocument(resolver, DocumentsContract.buildDocumentUri(AUTHORITY, "${volume.id}:/"), "text/plain", "ro-${System.nanoTime()}.txt")!!
         try {

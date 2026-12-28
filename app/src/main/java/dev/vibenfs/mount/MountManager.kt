@@ -142,12 +142,12 @@ class MountManager(private val context: Context) {
 
     /**
      * Connected client for a mounted volume, connecting on first use. Blocks; call off the main thread.
-     * A dropped TCP session is healed by libnfs autoreconnect; a stale root handle only by a new mount.
+     * libnfs autoreconnect heals a brief drop; a longer outage or a stale root handle needs a new mount.
      */
-    fun client(id: String): NfsClient = clients[id]?.takeUnless { it.stale } ?: runBlocking { connect(id) }
+    fun client(id: String): NfsClient = clients[id]?.takeUnless { it.lost } ?: runBlocking { connect(id) }
 
     private suspend fun connect(id: String): NfsClient = lock(id).withLock {
-        clients[id]?.let { if (!it.stale) return it }
+        clients[id]?.let { if (!it.lost) return it }
         // Off the lock: closing waits for calls still running on it.
         clients.remove(id)?.let { old -> scope.launch { old.retire() } }
         val volume = store.data.first().firstOrNull { it.id == id && it.mounted }

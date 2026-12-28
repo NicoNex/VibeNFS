@@ -29,8 +29,14 @@ data class NfsEntry(
     val isRegularFile: Boolean get() = OsConstants.S_ISREG(mode)
 }
 
+/** This mount may be of no more use: the same call can work on a new one. */
+sealed class LostMountException(message: String) : IOException(message)
+
 /** The server no longer knows a handle: for a path call, the export's root changed under us. */
-class StaleHandleException(message: String) : IOException(message)
+class StaleHandleException(message: String) : LostMountException(message)
+
+/** No answer from the server. libnfs stops reconnecting after a few tries, and then never recovers. */
+class ConnectionLostException(message: String) : LostMountException(message)
 
 /** [wire] is libnfs' dialect: NFS_V3, NFS_V4 (4.0), NFS_V4_1, NFS_V4_2. */
 @Serializable
@@ -45,19 +51,24 @@ class NfsClient private constructor(private var handle: Long) : Closeable {
     // Calls share the read lock; close() takes the write lock so it never frees the context under a running call.
     private val lock = ReentrantReadWriteLock()
 
-    private inline fun <T> call(block: (ctx: Long) -> T): T = lock.read {
-        if (handle == 0L) throw IOException("NFS connection closed")
-        block(handle)
-    }
-
-    /** Set when a path call meets a stale handle: the server's root changed (restart, new export), only a new mount helps. */
-    @Volatile var stale = false
+    /** Set when only a new mount helps: the connection is gone, or the server's root changed (restart, new export). */
+    @Volatile var lost = false
         private set
+
+    private inline fun <T> call(block: (ctx: Long) -> T): T = try {
+        lock.read {
+            if (handle == 0L) throw ConnectionLostException("NFS connection closed")
+            block(handle)
+        }
+    } catch (e: ConnectionLostException) {
+        lost = true
+        throw e
+    }
 
     private inline fun <T> pathCall(block: (ctx: Long) -> T): T = try {
         call(block)
     } catch (e: StaleHandleException) {
-        stale = true
+        lost = true
         throw e
     }
 
@@ -83,7 +94,7 @@ class NfsClient private constructor(private var handle: Long) : Closeable {
     private val openFiles = AtomicInteger()
     @Volatile private var retired = false
 
-    /** Closes once the last open file does: a stale path must not cut off files that still read fine. */
+    /** Closes once the last open file does: a lost mount must not cut off files that still read fine. */
     fun retire() {
         retired = true
         if (openFiles.get() == 0) close()

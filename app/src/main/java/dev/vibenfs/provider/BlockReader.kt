@@ -1,6 +1,7 @@
 package dev.vibenfs.provider
 
 import android.os.CancellationSignal
+import dev.vibenfs.nfs.LostMountException
 import dev.vibenfs.nfs.NfsClient
 import java.io.Closeable
 import java.io.InputStream
@@ -19,8 +20,14 @@ import java.util.concurrent.TimeUnit
  * pipelines them on one connection, so a streamed file costs bandwidth instead of round trips.
  *
  * One reader at a time (not thread-safe); [close] waits out in-flight fetches, then closes [fh].
+ * With [reopen], a read that fails on a lost connection goes on with the client and handle it returns.
  */
-class BlockReader(private val nfs: NfsClient, private val fh: Long, var size: Long) : Closeable {
+class BlockReader(
+    private var nfs: NfsClient,
+    private var fh: Long,
+    var size: Long,
+    private val reopen: (() -> Pair<NfsClient, Long>)? = null,
+) : Closeable {
     private val blocks = object : LinkedHashMap<Long, Future<ByteArray>>(BLOCKS, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Future<ByteArray>>) = size > BLOCKS
     }
@@ -31,6 +38,7 @@ class BlockReader(private val nfs: NfsClient, private val fh: Long, var size: Lo
     /** Reads up to [len] bytes at [pos] into [dst]; 0 at or past the end of the file. */
     fun read(pos: Long, dst: ByteArray, off: Int, len: Int): Int {
         var done = 0
+        var reopened = false
         while (done < len && pos + done < size) {
             val at = pos + done
             val index = at / BLOCK
@@ -45,7 +53,15 @@ class BlockReader(private val nfs: NfsClient, private val fh: Long, var size: Lo
                 fetch(index, prefetch = false)!!.get()
             } catch (e: ExecutionException) {
                 blocks.remove(index)
-                throw e.cause ?: e
+                if (reopen == null || reopened || e.cause !is LostMountException) throw e.cause ?: e
+                reopened = true
+                settle() // nothing in flight may see the handle change
+                blocks.clear()
+                val (client, handle) = reopen()
+                runCatching { nfs.close(fh) }
+                nfs = client
+                fh = handle
+                continue
             }
             // A short block is final only at the end of the file; anywhere else, refetch it next time.
             if (block.size < BLOCK && index * BLOCK + block.size < size) blocks.remove(index)

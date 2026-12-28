@@ -37,6 +37,8 @@ static void throwIo(JNIEnv *env, struct nfs_context *nfs, int err, const char *w
     const char *type = err == -ENOENT ? "java/io/FileNotFoundException"
                      : err == -EEXIST ? "java/nio/file/FileAlreadyExistsException"
                      : err == -ESTALE ? "dev/vibenfs/nfs/StaleHandleException"
+                     // libnfs' codes for an RPC that got no answer: transport failed, timed out or cancelled
+                     : err == -EFAULT || err == -EINTR ? "dev/vibenfs/nfs/ConnectionLostException"
                      : "java/io/IOException";
     jclass cls = (*env)->FindClass(env, type);
     (*env)->ThrowNew(env, cls, buf);

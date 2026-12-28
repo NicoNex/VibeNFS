@@ -24,6 +24,7 @@ import dev.vibenfs.mount.MountManager
 import dev.vibenfs.mount.MountManager.Companion.AUTHORITY
 import dev.vibenfs.mount.MountState
 import dev.vibenfs.mounts
+import dev.vibenfs.nfs.LostMountException
 import dev.vibenfs.nfs.NfsClient
 import dev.vibenfs.nfs.NfsEntry
 import java.io.File
@@ -60,7 +61,7 @@ class NfsDocumentsProvider : DocumentsProvider() {
     override fun queryDocument(documentId: String, projection: Array<String>?): Cursor = io {
         awaitSave(documentId)
         val doc = DocId.parse(documentId)
-        val entry = client(doc).stat(doc.path).copy(name = doc.name)
+        val entry = retrying(doc) { it.stat(doc.path) }.copy(name = doc.name)
         MatrixCursor(projection ?: DOC_COLUMNS).also { it.addEntry(doc, entry, volume(doc)) }
     }
 
@@ -68,7 +69,7 @@ class NfsDocumentsProvider : DocumentsProvider() {
         val parent = DocId.parse(parentId)
         MatrixCursor(projection ?: DOC_COLUMNS).apply {
             val volume = volume(parent)
-            client(parent).list(parent.path).forEach { addEntry(parent.child(it.name), it, volume) }
+            retrying(parent) { it.list(parent.path) }.forEach { addEntry(parent.child(it.name), it, volume) }
             setNotificationUri(context!!.contentResolver, DocumentsContract.buildChildDocumentsUri(AUTHORITY, parentId))
         }
     }
@@ -102,7 +103,7 @@ class NfsDocumentsProvider : DocumentsProvider() {
             openTemp(nfs, hidden.path, original, flags)?.let { hidden to it }
         } else null
         val temp = rewrite?.first
-        val size = if (original != null) 0L else nfs.stat(doc.path).size
+        val entry = if (original == null) nfs.stat(doc.path) else null
         val fh = rewrite?.second ?: nfs.open(doc.path, flags or if (original != null) OsConstants.O_TRUNC else 0)
         // One thread per open file so parallel reads (e.g. video + thumbnailer) don't queue behind each other.
         val thread = HandlerThread("nfs-io").apply { start() }
@@ -117,7 +118,14 @@ class NfsDocumentsProvider : DocumentsProvider() {
             saving.remove(documentId, saved)
             saved?.countDown()
         }
-        val reader = BlockReader(nfs, fh, size)
+        val reader = BlockReader(nfs, fh, entry?.size ?: 0L, reopen = if (writes) null else ({
+            // A file being read outlives its connection, unless its content is no longer the same.
+            retrying(doc) {
+                val now = it.stat(doc.path)
+                if (now.size != entry!!.size || now.lastModified != entry.lastModified) throw IOException("${doc.name} changed while open")
+                it to it.open(doc.path, flags)
+            }
+        }))
         val callback = ProxyCallback(reader, thread) { failed, closed ->
             // Every write went through but the connection was replaced before the close: keep the save if the
             // server holds all of it. A close refused on a live connection (disk full) is a failed save.
@@ -239,6 +247,16 @@ class NfsDocumentsProvider : DocumentsProvider() {
     private fun awaitSave(documentId: String) = saving[documentId]?.await(2, TimeUnit.SECONDS)
 
     private fun client(doc: DocId): NfsClient = mounts.client(doc.volume)
+
+    /** Runs [block], once more on a new mount if the current one turns out lost. Only for calls that change nothing. */
+    private inline fun <T> retrying(doc: DocId, block: (NfsClient) -> T): T {
+        val nfs = client(doc) // outside the try: a mount that fails has already waited for its timeout
+        return try {
+            block(nfs)
+        } catch (_: LostMountException) {
+            block(client(doc))
+        }
+    }
 
     private fun deleteRecursive(nfs: NfsClient, path: String, isDirectory: Boolean) {
         if (isDirectory) nfs.list(path).forEach { deleteRecursive(nfs, "$path/${it.name}", it.isDirectory) }
